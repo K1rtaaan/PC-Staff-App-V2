@@ -13,7 +13,7 @@ var S34_MEALS = { breakfast: 'Breakfast Orders', lunch: 'Lunch Orders', dinner: 
 
 function s34Ensure() {
   var c = null;
-  try { c = CacheService.getScriptCache(); if (c.get('pcr_s34_schema_1') === '1') return; } catch (e) {}
+  try { c = CacheService.getScriptCache(); if (c.get('pcr_s34_schema_2') === '1') return; } catch (e) {}
   var ss = getSS();
   ensureSheet(ss, S34.LINK, S34_LINK_HEADERS);
   ensureSheet(ss, S34.SPECIAL, S34_SPECIAL_HEADERS);
@@ -22,11 +22,24 @@ function s34Ensure() {
   sheetToObjects('App Settings').forEach(function (r) { have[String(r.key)] = 1; });
   if (!have.meal_roster_block) setSetting('meal_roster_block', S34_MEAL_BLOCK_DEFAULT, 'system 3.4.0');
   if (!have.meal_off_island_leave) setSetting('meal_off_island_leave', JSON.stringify(S34_OFF_ISLAND_DEFAULT), 'system 3.4.0');
-  if (!have.schedule_link_required) setSetting('schedule_link_required', 'true', 'system 3.4.0');
-  try { if (c) c.put('pcr_s34_schema_1', '1', 21600); } catch (e2) {}
+  if (!have.schedule_link_required) setSetting('schedule_link_required', 'false', 'system 3.9.0');
+  s34RelaxLinkDefault();
+  try { if (c) c.put('pcr_s34_schema_2', '1', 21600); } catch (e2) {}
 }
 function s34Lower(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
-function s34LinkRequired() { return String(getSetting('schedule_link_required', 'true')) !== 'false'; }
+/** 3.9.0: off unless App Settings explicitly says true. The 3.4.0 seed wrote true for every sheet; that automatic value is turned off once. A person who set true is left on. */
+function s34RelaxLinkDefault() {
+  if (String(getSetting('schedule_link_relaxed_390', '')) === '1') return;
+  var row = null;
+  sheetToObjects('App Settings').forEach(function (r) { if (String(r.key) === 'schedule_link_required') row = r; });
+  if (row) {
+    var by = String(row.updatedBy || '');
+    var val = String(row.value || '').toLowerCase();
+    if (val === 'true' && (by === 'system 3.4.0' || by === 'system')) setSetting('schedule_link_required', 'false', 'system 3.9.0');
+  }
+  setSetting('schedule_link_relaxed_390', '1', 'system 3.9.0');
+}
+function s34LinkRequired() { return String(getSetting('schedule_link_required', 'false')).toLowerCase() === 'true'; }
 function s34Linked(u) { return !!(u && r34EmpCode(u.employeeCode)); }
 function s34CanLead(me, dept) { return isAdminPerm(me) || (isDeptLead(me) && dept && r34DeptEq(me.department, dept)); }
 function s34Name(u) { return r34UserName(u); }
