@@ -298,7 +298,9 @@ function getHodDashboard(p) {
     var r = runs[String(b.runId)], em = String(b.userEmail).toLowerCase(); if (!r || !teamBy[em] || /cancel/i.test(String(b.status))) return;
     (v3Date(r.date) === today ? moves.today : moves.tomorrow).push({ name: nm(teamBy[em]), boat: 'Village ' + (r34Time(r.time) || String(r.time)), route: String(r.route || ''), status: String(b.status || 'booked') });
   });
-  return { success: true, data: { department: dept, today: today, tomorrow: tom, teamSize: team.length, shifts: shifts, rosterNote: rosterNote, fijiNow: b.fijiNow, dinner: dinner, leave: leave,
+  var swaps = [];
+  try { if (typeof r34PendingSwaps === 'function') swaps = r34PendingSwaps(dept); } catch (e3) {}
+  return { success: true, data: { department: dept, today: today, tomorrow: tom, teamSize: team.length, shifts: shifts, rosterNote: rosterNote, fijiNow: b.fijiNow, swaps: swaps, dinner: dinner, leave: leave,
     approvals: { leave: leave.filter(function (l) { return l.status === (admin ? 'pending_manager' : 'pending_hod') || (admin && l.status === 'pending_hod'); }).length, resortBoat: resortPending }, moves: moves, isAdmin: admin } };
 }
 

@@ -113,6 +113,7 @@ const legEx = lctx.sheetRowsToShifts([
 check('older uploader skips an example row when the helper is loaded', legEx.length === 1 && legEx[0].rawName === 'Sami Lal', JSON.stringify(legEx));
 
 check('confirm card, cancel, alias search and copy last week are in the client', src.indexOf('Confirm upload') >= 0 && src.indexOf('id="r34-cancel"') >= 0 && src.indexOf('class="ui-input w-full r34-q"') >= 0 && src.indexOf('Copy last week') >= 0 && src.indexOf('saved as an alias') >= 0);
+check('hours warning, swap request and shift-updated badge are in the client', src.indexOf('id="r34-confirm-warn"') >= 0 && src.indexOf('Request a swap') >= 0 && src.indexOf('Shift updated') >= 0 && src.indexOf('r34-swap-q') >= 0 && fs.readFileSync(path.join(root, 'public/assets/r380.js'), 'utf8').indexOf('id="r38-swaps"') >= 0);
 
 function grabFn(file, name) {
   const body = fs.readFileSync(file, 'utf8');

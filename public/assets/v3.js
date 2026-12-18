@@ -3178,7 +3178,49 @@ function r34PaintSchedule(d, cur){
     const list = $('#sch-lv-list'); if (list) v3BindLeaveCards(list, function(){ cacheInvalidate(['r34my']); r34RenderSchedule(); });
   } else {
     $$('.sch-mv').forEach(function(b){ b.onclick = function(){ state._schMonthView = b.dataset.t; r34PaintSchedule(d, 'roster'); }; });
+    r34BindRoster(d);
   }
+}
+function r34BindRoster(d){
+  $$('.r34-chg-x').forEach(function(b){ b.onclick = async function(ev){ ev.preventDefault(); ev.stopPropagation(); if (await v3Call('dismissShiftChange', { id: b.dataset.id }, null)) { cacheInvalidate(['r34my']); r34RenderSchedule(); } }; });
+  $$('.r34-swap').forEach(function(b){ b.onclick = function(){ r34OpenSwap(d, b.dataset.date, b.dataset.label, b.dataset.text); }; });
+  const decide = async function(id, decision){ if (await v3Call('decideShiftSwap', { id: id, decision: decision }, decision === 'approve' ? 'Swap approved' : 'Swap declined')) { cacheInvalidate(['r34my']); r34RenderSchedule(); } };
+  $$('.r34-swap-yes').forEach(function(b){ b.onclick = function(){ decide(b.dataset.id, 'approve'); }; });
+  $$('.r34-swap-no').forEach(function(b){ b.onclick = function(){ decide(b.dataset.id, 'decline'); }; });
+}
+function r34OpenSwap(d, date, label, text){
+  const box = $('#sch-week'); if (!box) return;
+  const old = $('#r34-swap-card'); if (old) old.remove();
+  const people = d.partners || [];
+  box.insertAdjacentHTML('beforeend', '<div id="r34-swap-card" class="rounded-xl border border-teal-500/40 bg-slate-900/60 p-3 space-y-2 mt-2">'+
+    '<p class="text-sm text-slate-100 font-semibold break-words">Swap '+esc(label)+'</p>'+
+    '<p class="text-[11px] text-teal-200 break-words">'+esc(text)+'</p>'+
+    '<label class="text-[10px] text-slate-400" for="r34-swap-q">Teammate in '+esc(d.department||'your department')+'</label>'+
+    '<input id="r34-swap-q" class="ui-input w-full" placeholder="Search teammate" autocomplete="off" enterkeyhint="search"/>'+
+    '<div id="r34-swap-hits" class="space-y-1"></div>'+
+    '<textarea id="r34-swap-note" class="ui-input w-full" rows="2" maxlength="200" placeholder="Note for your HOD (optional)"></textarea>'+
+    '<div class="grid grid-cols-2 gap-2"><button type="button" id="r34-swap-cancel" class="rounded-xl py-3 min-h-[44px] text-sm border border-slate-600 text-slate-200">Cancel</button>'+
+    '<button type="button" id="r34-swap-send" class="btn-primary rounded-xl py-3 min-h-[44px] text-sm font-semibold text-white" disabled>Send request</button></div></div>');
+  let picked = '';
+  const paint = function(){
+    const q = String(($('#r34-swap-q')||{}).value||'').trim().toLowerCase();
+    const list = people.filter(function(p){ return !q || String(p.name||'').toLowerCase().indexOf(q) >= 0; }).slice(0, 8);
+    const hits = $('#r34-swap-hits'); if (!hits) return;
+    hits.innerHTML = list.length ? list.map(function(p){
+      return '<button type="button" class="r34-swap-hit w-full text-left rounded-lg px-2 py-2.5 min-h-[44px] text-xs border '+(p.email===picked?'border-teal-400 bg-teal-500/15 text-teal-50':'border-slate-700 text-slate-100')+'" data-e="'+esc(p.email)+'">'+esc(p.name)+'</button>';
+    }).join('') : '<p class="text-[11px] text-slate-500">'+(q ? 'No teammate matches.' : 'No other staff in this department.')+'</p>';
+    $$('.r34-swap-hit', hits).forEach(function(b){ b.onclick = function(){ picked = b.dataset.e; const send = $('#r34-swap-send'); if (send) send.disabled = !picked; paint(); }; });
+  };
+  const qEl = $('#r34-swap-q'); if (qEl) { qEl.oninput = paint; qEl.onfocus = paint; }
+  paint();
+  const cancel = $('#r34-swap-cancel'); if (cancel) cancel.onclick = function(){ const c = $('#r34-swap-card'); if (c) c.remove(); };
+  const send = $('#r34-swap-send'); if (send) send.onclick = async function(){
+    if (!picked) return;
+    send.disabled = true;
+    const note = ($('#r34-swap-note')||{}).value || '';
+    if (await v3Call('requestShiftSwap', { date: date, partnerEmail: picked, note: note }, 'Swap requested')) { cacheInvalidate(['r34my']); r34RenderSchedule(); }
+    else send.disabled = false;
+  };
 }
 function r34Countdown(d){
   const n = d.next || {};
@@ -3199,11 +3241,33 @@ function r34Countdown(d){
   }
   return d.hasRoster ? '<div class="rounded-xl bg-slate-800/60 p-3" id="sch-countdown"><p class="text-xs text-slate-300">No day off on the roster yet.</p></div>' : '';
 }
-function r34DayRow(x, today){
+function r34ChangeFor(d, date){ return ((d && d.changes) || []).filter(function(c){ return c.date === date; })[0] || null; }
+function r34SwapFor(d, date){ return ((d && d.swaps) || []).filter(function(s){ return s.date === date; })[0] || null; }
+function r34DayRow(x, today, d){
   const split = !!(x && (x.split || /&/.test(x.text || '')));
   const chip = v3Chip(esc(x.text), R34_TONE[x.status]||'mute').replace('class="v3-chip ', split ? 'class="v3-chip v3-split ' : 'class="v3-chip ');
-  return '<div class="v3-row py-1.5 border-b border-slate-700/40 last:border-0 text-xs min-w-0 items-start'+(x.date===today?' bg-teal-500/10 rounded-lg px-1':'')+'"><span class="text-slate-200 shrink-0 w-24">'+esc(x.label)+'</span>'+
-    '<span class="min-w-0 text-right">'+chip+(x.role?' <span class="text-[10px] text-slate-400">'+esc(x.role)+'</span>':'')+(x.pending?' <span class="text-[10px] text-amber-300">'+esc(x.pending)+' asked</span>':'')+'</span></div>';
+  const ch = r34ChangeFor(d, x.date);
+  const sw = r34SwapFor(d, x.date);
+  const upcoming = !!(x.date && today && x.date >= today && (x.status === 'work' || x.status === 'off'));
+  const me = state.user && String(state.user.email || '').toLowerCase();
+  const who = sw ? (sw.requesterEmail === me ? sw.partnerName : sw.requesterName) : '';
+  const badge = ch ? '<div class="r34-updated mt-1 rounded-lg border border-amber-400/40 bg-amber-500/10 px-2 py-1.5 text-left" data-date="'+esc(x.date)+'"><p class="text-[10px] font-semibold text-amber-100">Shift updated</p><p class="text-[11px] text-amber-50 break-words">'+esc(ch.before)+' → '+esc(ch.after)+'</p><button type="button" class="r34-chg-x mt-1 rounded-lg border border-amber-400/40 px-2 py-2 min-h-[44px] text-[11px] text-amber-100" data-id="'+esc(ch.id)+'">Dismiss</button></div>' : '';
+  const swap = !upcoming ? '' : (sw
+    ? '<p class="text-[11px] text-sky-200 mt-1 break-words">Swap pending with '+esc(who)+'</p>'
+    : '<button type="button" class="r34-swap mt-1 w-full text-left rounded-lg border border-teal-500/40 text-teal-100 px-2 py-2 min-h-[44px] text-[11px]" data-date="'+esc(x.date)+'" data-label="'+esc(x.label||'')+'" data-text="'+esc(x.text||'')+'">Request a swap</button>');
+  return '<div class="py-1.5 border-b border-slate-700/40 last:border-0 text-xs min-w-0'+(x.date===today?' bg-teal-500/10 rounded-lg px-1':'')+'"><div class="v3-row items-start"><span class="text-slate-200 shrink-0 w-24">'+esc(x.label)+'</span>'+
+    '<span class="min-w-0 text-right">'+chip+(x.role?' <span class="text-[10px] text-slate-400">'+esc(x.role)+'</span>':'')+(x.pending?' <span class="text-[10px] text-amber-300">'+esc(x.pending)+' asked</span>':'')+'</span></div>'+badge+swap+'</div>';
+}
+function r34SwapCardsHtml(list){
+  if (!list || !list.length) return '';
+  return '<div class="space-y-2" id="r34-swap-approve">'+list.map(function(s){
+    return '<div class="rounded-lg border border-slate-700/60 p-2 space-y-1 min-w-0"><p class="text-[12px] text-slate-100 break-words">'+esc(s.requesterName)+' ↔ '+esc(s.partnerName)+'</p>'+
+      '<p class="text-[11px] text-teal-200 break-words">'+esc(s.label)+'</p>'+
+      '<p class="text-[11px] text-slate-300 break-words">'+esc(s.requesterShift)+' ↔ '+esc(s.partnerShift)+'</p>'+
+      (s.note ? '<p class="text-[11px] text-slate-400 break-words">'+esc(s.note)+'</p>' : '')+
+      '<div class="grid grid-cols-2 gap-2"><button type="button" class="r34-swap-no rounded-xl py-3 min-h-[44px] text-sm border border-slate-600 text-slate-200" data-id="'+esc(s.id)+'">Decline</button>'+
+      '<button type="button" class="r34-swap-yes btn-primary rounded-xl py-3 min-h-[44px] text-sm font-semibold text-white" data-id="'+esc(s.id)+'">Approve</button></div></div>';
+  }).join('')+'</div>';
 }
 /** 3.5.1: the first card of Schedule › My roster (today's shift, status, countdown to the next day off, pattern).
  *  Shared by Schedule and the staff Home tab (same data: the 'r34my' cache, one getMyRoster call). */
@@ -3222,22 +3286,27 @@ function r34RosterHtml(d){
     const L = d.lead, bits = [];
     if (L.isLead && !L.nextWeekDone) bits.push('<button type="button" onclick="navigate(\'rosterweekly\')" class="w-full text-left text-xs text-amber-200"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Next week\'s roster ('+esc(L.nextWeekLabel)+') is not uploaded yet — upload by Saturday 6pm</button>');
     if (L.unmatched) bits.push('<button type="button" onclick="navigate(\'rosterunmatched\')" class="w-full text-left text-xs text-sky-200"><i class="fa-solid fa-user-tag mr-1"></i>'+L.unmatched+' roster name'+(L.unmatched===1?'':'s')+' to link</button>');
+    if ((L.swaps||[]).length) bits.push('<p class="text-xs text-slate-100 font-semibold">Shift swaps to approve</p>'+r34SwapCardsHtml(L.swaps));
     if (bits.length) html += v3Card(bits.join(''), 'sch-lead');
   }
+  const changes = d.changes || [];
+  if (changes.length) html += '<div class="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 space-y-1" id="sch-changes"><p class="text-sm text-amber-100 font-semibold">Shift updated</p>'+
+    changes.map(function(c){ return '<p class="text-[12px] text-amber-50 break-words">'+esc(c.label)+': '+esc(c.before)+' → '+esc(c.after)+'</p>'; }).join('')+
+    '<p class="text-[10px] text-amber-200/80">Dismiss a day below once you have seen it.</p></div>';
   html += r34TodayCardHtml(d, 'sch-today-card');
   const wk = d.week || { days: [] };
   html += v3Card(v3Title('fa-calendar-week','This week', '<span class="text-[10px] text-slate-400">'+esc(r34Short(wk.start||today))+' – '+esc(r34Short(wk.end||today))+'</span>')+
-    wk.days.map(function(x){ return r34DayRow(x, today); }).join(''), 'sch-week');
+    wk.days.map(function(x){ return r34DayRow(x, today, d); }).join(''), 'sch-week');
   const mv = state._schMonthView === 'list' ? 'list' : 'cal', m = d.month || { days: [] };
   let body;
-  if (mv === 'list') body = m.days.map(function(x){ return r34DayRow(x, today); }).join('');
+  if (mv === 'list') body = m.days.map(function(x){ return r34DayRow(x, today, d); }).join('');
   else {
     const first = m.days.length ? r34D(m.days[0].date).getUTCDay() : 0, lead = (first + 6) % 7; // Monday first
     body = '<div class="r34-cal">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(function(w){ return '<div class="text-[10px] text-slate-500 text-center">'+w+'</div>'; }).join('')+
       new Array(lead).fill('<div></div>').join('')+m.days.map(function(x){
         const n = +x.date.slice(8,10), cls = x.status === 'work' ? 'r34-work' : x.status === 'off' ? 'r34-off' : x.status === 'leave' ? 'r34-leave' : '';
-        const sm = r34CalMark(x);
-        return '<div class="r34-cell '+cls+(x.date===today?' r34-today':'')+'" title="'+esc(x.label+': '+x.text)+'"><span class="block text-slate-200 font-semibold">'+n+'</span><span class="block text-slate-300 truncate">'+sm+'</span></div>';
+        const sm = r34CalMark(x), ch = r34ChangeFor(d, x.date);
+        return '<div class="r34-cell '+cls+(x.date===today?' r34-today':'')+(ch?' r34-changed':'')+'" title="'+esc(x.label+': '+(ch ? ch.before+' → '+ch.after : x.text))+'"><span class="block text-slate-200 font-semibold">'+n+(ch?' <i class="text-amber-200">●</i>':'')+'</span><span class="block text-slate-300 truncate">'+sm+'</span></div>';
       }).join('')+'</div><div class="flex gap-3 text-[10px] text-slate-400 pt-1"><span><i class="inline-block w-2 h-2 rounded-sm r34-work mr-1"></i>Work</span><span><i class="inline-block w-2 h-2 rounded-sm r34-off mr-1"></i>Off</span><span><i class="inline-block w-2 h-2 rounded-sm r34-leave mr-1"></i>Leave</span></div>';
   }
   html += v3Card(v3Title('fa-calendar-days', esc(m.label||'This month'), '<span class="flex gap-1">'+['cal','list'].map(function(k){ return '<button type="button" class="sch-mv rounded-lg px-2 py-1 text-[11px] '+(k===mv?'bg-teal-600 text-white':'border border-slate-600 text-slate-300')+'" data-t="'+k+'">'+(k==='cal'?'Calendar':'List')+'</button>'; }).join('')+'</span>')+body, 'sch-month');
@@ -3703,11 +3772,20 @@ function r34ConfirmHtml(s){
       '<div class="rounded-lg bg-slate-950/50 p-2"><p class="text-sm text-teal-200 font-semibold" id="r34-confirm-split">'+Number(s.split||0)+'</p><p class="text-[10px] text-slate-400">Split shifts</p></div></div>'+
     '<p class="text-slate-400" id="r34-confirm-entries">'+Number(s.entries||0)+' entries'+(s.outside?' · '+s.outside+' outside this week':'')+(s.examples?' · '+s.examples+' example rows skipped':'')+'</p>'+
     (s.note ? '<p class="text-amber-200" id="r34-confirm-note">'+esc(s.note)+'</p>' : '')+
+    '<div id="r34-confirm-warn">'+(s.warningsHtml||'<p class="text-slate-500" id="r34-confirm-hours">Checking hours and days off…</p>')+'</div>'+
     '<div id="r34-confirm-unm">'+(s.unmatchedHtml||'')+'</div>'+(s.extra||'')+'</div>'+
     '<div class="grid grid-cols-2 gap-2 mt-2"><button type="button" id="r34-cancel" class="rounded-xl py-3 text-sm border border-slate-600 text-slate-200">Cancel</button>'+
     '<button type="button" id="'+(s.sendId||'r34-send')+'" class="btn-primary rounded-xl py-3 text-sm font-semibold text-white">Confirm upload</button></div>'+
     (s.download ? '<button type="button" id="r34-copy-dl" class="w-full rounded-lg py-2 text-xs border border-slate-600 text-slate-200 mt-2">Download to edit first</button>' : '')+
     '<div id="r34-prog"></div>';
+}
+function r34WarningsHtml(list, max){
+  list = list || [];
+  max = max || 48;
+  if (!list.length) return '<p class="text-emerald-200/90" id="r34-confirm-hours">No one is over '+max+'h or without a day off.</p>';
+  return '<div id="r34-confirm-hours" class="rounded-lg border border-amber-400/40 bg-amber-500/10 p-2 space-y-1"><p class="text-amber-100 font-semibold">Check hours and days off — you can still confirm</p>'+
+    list.slice(0, 8).map(function(w){ return '<p class="text-amber-50 break-words"><span class="font-semibold">'+esc(w.name)+'</span> · '+w.hours+'h · '+w.daysOff+' day'+(Number(w.daysOff)===1?'':'s')+' off · '+esc((w.flags||[]).join(', '))+'</p>'; }).join('')+
+    (list.length > 8 ? '<p class="text-amber-200">+'+(list.length-8)+' more</p>' : '')+'</div>';
 }
 function r34UnmatchedLine(list, n){
   n = n == null ? (list ? list.length : 0) : n;
@@ -3726,6 +3804,7 @@ async function r34FillUnmatched(kind, key, dept, rows){
   const data = r.data || {};
   const staff = $('#r34-confirm-staff'); if (staff && data.staff != null) staff.textContent = String(data.staff);
   const split = $('#r34-confirm-split'); if (split && data.split != null) split.textContent = String(data.split);
+  const warn = $('#r34-confirm-warn'); if (warn) warn.innerHTML = r34WarningsHtml(data.warnings, data.hoursMax);
   host.innerHTML = r34UnmatchedLine(data.unmatched, data.unmatchedCount);
 }
 async function r34CopyLastWeek(key, d){
@@ -3740,6 +3819,7 @@ async function r34CopyLastWeek(key, d){
     file: 'Week of ' + (data.sourceLabel || '') + ' → ' + (data.targetLabel || ''),
     week: data.targetLabel || '', department: data.department || d.department, staff: data.staff, split: data.split, entries: rows.length,
     note: 'Nothing is saved until you confirm.' + (has ? ' This replaces the roster already saved for that week.' : ''),
+    warningsHtml: r34WarningsHtml(data.warnings, data.hoursMax),
     unmatchedHtml: r34UnmatchedLine(data.unmatched, data.unmatchedCount), download: true
   });
   r34BindConfirm('weekly', null);
@@ -3975,7 +4055,8 @@ async function r34RenderAllowances(){
     '<div class="flex gap-2"><button type="button" id="r34-code-add" class="flex-1 rounded-lg py-2 text-xs border border-slate-600 text-slate-200">+ Add code</button><button type="button" id="r34-code-save" class="flex-1 btn-primary rounded-lg py-2 text-xs text-white font-semibold">Save codes</button></div>', 'r34-codecard');
   html += v3Card(v3Title('fa-bell','Roster reminders')+'<label class="flex items-center gap-2 text-sm text-slate-200"><input type="checkbox" id="r34-hu"'+(s.dayOffHeadsUp?' checked':'')+'/> Heads-up the evening before a day off</label>'+
     '<div class="flex items-center gap-2 text-xs text-slate-300"><span>Send “back at work tomorrow” from</span><input id="r34-bt" type="time" class="ui-input w-28" value="'+esc(s.backTime||'18:00')+'"/></div>'+
-    '<p class="text-[10px] text-slate-500">HODs are reminded from Saturday 6pm if next week\'s roster is missing; admins from the 28th if next month\'s is missing. Each reminder is sent once (app + phone).</p><button type="button" id="r34-rem-save" class="w-full btn-primary rounded-lg py-2 text-xs text-white font-semibold">Save reminders</button>', 'r34-remcard');
+    '<label class="flex items-center gap-2 text-xs text-slate-300">Warn on upload when a week is over <input id="r34-maxh" type="number" min="1" max="168" step="0.5" class="ui-input w-20" value="'+esc(String(s.maxWeekHours||48))+'"/><span>hours</span></label>'+
+    '<p class="text-[10px] text-slate-500">HODs are reminded from Saturday 6pm if next week\'s roster is missing; admins from the 28th if next month\'s is missing. Each reminder is sent once (app + phone). The hours warning does not block the upload. A week with no day off is flagged too.</p><button type="button" id="r34-rem-save" class="w-full btn-primary rounded-lg py-2 text-xs text-white font-semibold">Save reminders</button>', 'r34-remcard');
   $('#r34-al').innerHTML = html;
   $('#r34-al-save').onclick = async function(){
     const who = $('#r34-al-who').value, p = { leaveType: $('#r34-al-type').value, daysPerYear: $('#r34-al-days').value };
@@ -3995,7 +4076,7 @@ async function r34RenderAllowances(){
     const m = {}; $$('.r34-code').forEach(function(r){ const c = r.querySelector('.r34-cc').value.trim().toUpperCase(); if (c) m[c] = r.querySelector('.r34-cv').value; });
     if (await v3Call('saveRosterSettings', { codes: JSON.stringify(m) }, 'Codes saved')) r34RenderAllowances();
   };
-  $('#r34-rem-save').onclick = async function(){ if (await v3Call('saveRosterSettings', { dayOffHeadsUp: $('#r34-hu').checked, backTime: $('#r34-bt').value }, 'Reminders saved')) r34RenderAllowances(); };
+  $('#r34-rem-save').onclick = async function(){ if (await v3Call('saveRosterSettings', { dayOffHeadsUp: $('#r34-hu').checked, backTime: $('#r34-bt').value, maxWeekHours: $('#r34-maxh').value }, 'Reminders saved')) r34RenderAllowances(); };
 }
 
 /* ============ N. start ============ */

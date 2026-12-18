@@ -19,7 +19,8 @@
 
 var R34 = {
   SHIFTS: 'Roster Shifts', ARCH: 'Roster Archive', UPLOADS: 'Roster Uploads', MAP: 'Roster Name Map',
-  UNM: 'Roster Unmatched', ALLOW: 'Leave Allowances', REMLOG: 'Roster Reminder Log'
+  UNM: 'Roster Unmatched', ALLOW: 'Leave Allowances', REMLOG: 'Roster Reminder Log',
+  SWAP: 'Roster Swap Requests', CHANGES: 'Roster Shift Changes'
 };
 var R34_SHIFT_HEADERS = ['id', 'uploadId', 'period', 'userEmail', 'userName', 'department', 'date', 'start', 'end', 'dayOff', 'roleLabel',
   'rawName', 'createdAt', 'kind', 'periodKey', 'code', 'leaveType', 'rosterDept', 'payType', 'position',
@@ -32,6 +33,8 @@ var R34_UNM_HEADERS = ['id', 'uploadId', 'kind', 'periodKey', 'rawName', 'depart
   'resolvedEmail', 'resolvedBy', 'resolvedAt', 'createdAt'];
 var R34_ALLOW_HEADERS = ['id', 'email', 'department', 'leaveType', 'daysPerYear', 'updatedBy', 'updatedAt'];
 var R34_REMLOG_HEADERS = ['key', 'kind', 'userEmail', 'sentAt'];
+var R34_SWAP_HEADERS = ['id', 'requesterEmail', 'requesterName', 'partnerEmail', 'partnerName', 'department', 'date', 'note', 'status', 'requesterBefore', 'partnerBefore', 'decidedBy', 'decidedAt', 'createdAt'];
+var R34_CHANGE_HEADERS = ['id', 'userEmail', 'date', 'beforeText', 'afterText', 'uploadId', 'createdAt', 'dismissed'];
 var R34_BATCH = 2000;
 var R34_ARCHIVE_FROM = '2026-01';
 /** Leave types (App Setting leave_types, JSON). balance = shown on the leave balance card; dayOff = a normal day off, not leave. */
@@ -103,7 +106,7 @@ var R34_SETTINGS = {
 /* ---------- schema + settings (idempotent) ---------- */
 function r34Ensure(force) {
   var c = null;
-  try { c = CacheService.getScriptCache(); if (!force && c.get('pcr_r34_schema_5') === '1') return; } catch (e) {}
+  try { c = CacheService.getScriptCache(); if (!force && c.get('pcr_r34_schema_6') === '1') return; } catch (e) {}
   var ss = getSS();
   ensureSheet(ss, R34.SHIFTS, R34_SHIFT_HEADERS);
   ensureSheet(ss, R34.ARCH, R34_SHIFT_HEADERS);
@@ -112,6 +115,8 @@ function r34Ensure(force) {
   ensureSheet(ss, R34.UNM, R34_UNM_HEADERS);
   ensureSheet(ss, R34.ALLOW, R34_ALLOW_HEADERS);
   ensureSheet(ss, R34.REMLOG, R34_REMLOG_HEADERS);
+  ensureSheet(ss, R34.SWAP, R34_SWAP_HEADERS);
+  ensureSheet(ss, R34.CHANGES, R34_CHANGE_HEADERS);
   try { var ush = ss.getSheetByName('Users'); if (ush) ensureColumns(ush, ['employeeCode']); } catch (eu) {} // 3.4.0: payroll code (e.g. GL018)
   var have = {};
   sheetToObjects('App Settings').forEach(function (r) { have[String(r.key)] = 1; });
@@ -140,7 +145,8 @@ function r34Ensure(force) {
     setSetting('split_shift_390', 'start2, end2, start3, end3', 'system 3.9.0');
     r34Bump();
   }
-  try { if (c) c.put('pcr_r34_schema_5', '1', 21600); } catch (e2) {}
+  if (!have.roster_max_week_hours) setSetting('roster_max_week_hours', '48', 'system 3.9.0');
+  try { if (c) c.put('pcr_r34_schema_6', '1', 21600); } catch (e2) {}
 }
 /** 3.5.0: remove the "Admin" department (3.4.1) from the list and move every record with department Admin / HR to Management. Idempotent. */
 function r35MoveAdminDept() {
@@ -446,6 +452,28 @@ function r34SegText(s, spaced) {
     var b = p[1] ? (spaced ? r34Clock(p[1]) : p[1]) : '';
     return a + (b ? dash + b : '');
   }).join(' & ');
+}
+function r34ClockMins(t) {
+  var m = String(t || '').match(/(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  var h = +m[1], mm = +m[2];
+  if (h > 23 || mm > 59) return null;
+  return h * 60 + mm;
+}
+/** Hours across every segment. A split 06:30–10:30 and 17:00–21:00 is 8, not the span from 06:30 to 21:00. Overnight counts past midnight. */
+function r34SegHours(e) {
+  if (!e || truthy(e.dayOff) || e.leaveType) return 0;
+  var mins = 0;
+  [['start', 'end'], ['start2', 'end2'], ['start3', 'end3']].forEach(function (ks) {
+    var a = r34ClockMins(e[ks[0]]), b = r34ClockMins(e[ks[1]]);
+    if (a == null || b == null || a === b) return;
+    mins += b > a ? (b - a) : (1440 - a + b);
+  });
+  return Math.round(mins / 6) / 10;
+}
+function r34MaxWeekHours() {
+  var n = Number(getSetting('roster_max_week_hours', '48'));
+  return n > 0 && n < 200 ? n : 48;
 }
 /** "07:00-15:00", "7-3", "0700-1500", "7am-3pm", "AM 6:00-14:00", "06:30-10:30 & 17:00-21:00", "OFF", "AL", "PH" → { start, end, start2?, end2?, code, dayOff, leaveType, roleLabel, unknown } */
 /** Pranav (2 Oct 2026): RELEASE / RELEASED / STAFF RELEASE = the person was let go or left — not leave; a separation marker.
@@ -767,15 +795,20 @@ function rosterUploadFinish(p) {
       Object.keys(o1).concat(Object.keys(n1)).forEach(function (e) { emails[e] = 1; });
       var per = r34Period(kind, key), had = {};
       Object.keys(o1).forEach(function (em) { had[em] = 1; });
+      var shiftChanges = [];
       Object.keys(emails).forEach(function (em) {
         var a = o1[em] || {}, b = n1[em] || {}, diffs = [];
         for (var d = per.start < today ? today : per.start; d <= per.end; d = r34Add(d, 1)) {
           if (kind === 'monthly' && weeklyCover[em + '|' + r34Monday(d)]) continue; // the weekly roster decides that date
           var fa = a[d] ? r34Fp(a[d]) : '', fb = b[d] ? r34Fp(b[d]) : '';
-          if (fa !== fb) diffs.push(r34Label(d) + ': ' + r34EntryText(b[d]));
+          if (fa === fb) continue;
+          var beforeTxt = a[d] ? r34EntryText(a[d]) : '', afterTxt = r34EntryText(b[d]);
+          diffs.push(r34Label(d) + ': ' + (beforeTxt ? beforeTxt + ' → ' + afterTxt : afterTxt));
+          if (beforeTxt) shiftChanges.push({ userEmail: em, date: d, beforeText: beforeTxt, afterText: afterTxt, uploadId: up.id });
         }
         if (diffs.length) changed.push({ email: em, first: !had[em], diffs: diffs });
       });
+      if (shiftChanges.length) r34WriteChanges(shiftChanges, up.id);
     }
     var oldIds = {}; oldRows.forEach(function (s) { oldIds[String(s.id)] = 1; });
     r34DeleteWhere(tab, function (s) { return oldIds[String(s.id)] || stale[String(s.uploadId)]; });
@@ -1022,13 +1055,14 @@ function getMyRoster(p) {
     today: r34Out(days[today], today), week: { start: mon, end: r34Add(mon, 6), days: week }, month: { key: mk, label: r34MonthLabel(mk), days: month },
     next: r34Next(days, today, 60), balances: r34Balances(me, days, app, year, today), year: year, leaveTypes: r34LeaveTypeNames(), leave: leaves,
     hasRoster: Object.keys(days).some(function (k) { return k >= today && days[k] && days[k].source && days[k].source !== 'leave'; }),
-    pattern: r34PatternText(me.roster), department: me.department || '', fijiNow: formatFiji(getFijiNow()), employeeCode: r34EmpCode(me.employeeCode)
+    pattern: r34PatternText(me.roster), department: me.department || '', fijiNow: formatFiji(getFijiNow()), employeeCode: r34EmpCode(me.employeeCode),
+    changes: r34OpenChanges(me.email), swaps: r34MySwaps(me.email), partners: r34Partners(me)
   };
   if (isDeptLead(me) || isAdminPerm(me)) {
     var nextMon = r34Add(mon, 7), ups = r34Uploads();
     out.lead = { isLead: isDeptLead(me), isAdmin: isAdminPerm(me), nextWeek: nextMon, nextWeekLabel: r34Label(nextMon),
       nextWeekDone: ups.some(function (u) { return String(u.kind) === 'weekly' && String(u.status) === 'active' && r34PeriodKey('weekly', u.periodKey) === nextMon && (r34DeptEq(u.department, me.department) || String(u.department).toUpperCase() === 'ALL'); }),
-      unmatched: r34OpenUnmatched(me).length };
+      unmatched: r34OpenUnmatched(me).length, swaps: r34PendingSwaps(me.department || '') };
   }
   return { success: true, data: out };
 }
@@ -1224,7 +1258,7 @@ function getRosterSettings(p) {
   if (!(isAdminPerm(me) || isDeptLead(me))) return { success: false, error: 'Admin / HOD only' };
   r34Ensure();
   return { success: true, data: { leaveTypes: r34LeaveTypes(), codes: r34Codes(), dayOffHeadsUp: String(getSetting('roster_dayoff_heads_up', 'false')) === 'true',
-    backTime: r34Time(getSetting('roster_back_reminder_time', '18:00')) || '18:00', canEdit: isAdminPerm(me) } };
+    backTime: r34Time(getSetting('roster_back_reminder_time', '18:00')) || '18:00', maxWeekHours: r34MaxWeekHours(), canEdit: isAdminPerm(me) } };
 }
 function saveRosterSettings(p) {
   var me = v3Requester(p);
@@ -1257,6 +1291,11 @@ function saveRosterSettings(p) {
   }
   if (p.dayOffHeadsUp !== undefined) setSetting('roster_dayoff_heads_up', truthy(p.dayOffHeadsUp) ? 'true' : 'false', me.email);
   if (p.backTime !== undefined) { var bt = r34Time(p.backTime); if (!bt) return { success: false, error: 'Time must be HH:MM' }; setSetting('roster_back_reminder_time', "'" + bt, me.email); }
+  if (p.maxWeekHours !== undefined && String(p.maxWeekHours).trim() !== '') {
+    var mh = Number(p.maxWeekHours);
+    if (isNaN(mh) || mh < 1 || mh > 168) return { success: false, error: 'Weekly hours warning: 1–168' };
+    setSetting('roster_max_week_hours', String(mh), me.email);
+  }
   r34Bump();
   return getRosterSettings(p);
 }
@@ -1512,7 +1551,7 @@ function setEmployeeCode(p) {
 function r34PreviewSummary(kind, key, dept, rows) {
   var per = r34Period(kind, key), allDept = String(dept).toUpperCase() === 'ALL';
   var codes = r34Codes(), mc = r34MatchCtx();
-  var people = {}, unmatched = {}, splitPeople = {}, examples = 0, entries = 0;
+  var people = {}, unmatched = {}, splitPeople = {}, examples = 0, entries = 0, load = {};
   (rows || []).forEach(function (r) {
     r = r || {};
     var name = String(r.rawName || r.name || '').replace(/\s+/g, ' ').trim().substring(0, 80);
@@ -1527,16 +1566,32 @@ function r34PreviewSummary(kind, key, dept, rows) {
     var pk = r34Norm(name) + '|' + r34DeptKey(rowDept);
     people[pk] = name;
     if (e.start2 || e.end2 || e.start3 || e.end3) splitPeople[pk] = 1;
+    var bucket = load[pk] || (load[pk] = { name: name, hours: 0, dates: {}, off: 0, leave: 0 });
+    if (!bucket.dates[date]) {
+      bucket.dates[date] = 1;
+      if (truthy(e.dayOff)) bucket.off++;
+      else if (e.leaveType) bucket.leave++;
+      else bucket.hours += r34SegHours(e);
+    }
     var m = r34Match(name, rowDept, mc, r.employeeCode || r.empCode || '');
     if (!m.user) unmatched[pk] = { rawName: name, department: rowDept, reason: m.reason || 'No exact match' };
   });
   var unm = Object.keys(unmatched).map(function (k) { return unmatched[k]; });
   unm.sort(function (a, b) { return String(a.rawName).localeCompare(String(b.rawName)); });
+  var maxH = r34MaxWeekHours(), warnings = [];
+  Object.keys(load).forEach(function (pk) {
+    var x = load[pk], days = Object.keys(x.dates).length, hours = Math.round(x.hours * 10) / 10, flags = [];
+    if (hours > maxH) flags.push(hours + 'h is over ' + maxH + 'h');
+    if (days >= 6 && x.off === 0 && x.leave === 0) flags.push('no day off');
+    if (flags.length) warnings.push({ name: x.name, hours: hours, daysOff: x.off, leave: x.leave, days: days, flags: flags });
+  });
+  warnings.sort(function (a, b) { return b.hours - a.hours || String(a.name).localeCompare(String(b.name)); });
   return {
     periodKey: key, label: r34PeriodLabel(kind, key), start: per.start, end: per.end, department: dept || 'ALL',
     entries: entries, staff: Object.keys(people).length, split: Object.keys(splitPeople).length,
     examplesSkipped: examples, matched: Object.keys(people).length - unm.length,
-    unmatched: unm.slice(0, 20), unmatchedCount: unm.length
+    unmatched: unm.slice(0, 20), unmatchedCount: unm.length,
+    hoursMax: maxH, warnings: warnings.slice(0, 30), warningCount: warnings.length
   };
 }
 function previewRosterUpload(p) {
@@ -1598,10 +1653,159 @@ function previewCopyLastWeek(p) {
   return { success: true, data: summary };
 }
 
+/** Latest "before → after" for a person and day. A newer upload replaces the previous highlight. */
+function r34WriteChanges(list, uploadId) {
+  if (!list || !list.length) return;
+  var now = nowIso(), want = {};
+  list.forEach(function (n) { want[r34Lower(n.userEmail) + '|' + r34DayKey(n.date)] = 1; });
+  sheetToObjects(R34.CHANGES).forEach(function (c) {
+    if (String(c.dismissed) === 'yes') return;
+    if (want[r34Lower(c.userEmail) + '|' + r34DayKey(c.date)]) updateRowById(R34.CHANGES, c.id, { dismissed: 'yes' });
+  });
+  r34Append(R34.CHANGES, R34_CHANGE_HEADERS, list.map(function (n) {
+    return { id: uid('rch'), userEmail: r34Lower(n.userEmail), date: r34DayKey(n.date), beforeText: n.beforeText || '', afterText: n.afterText || '',
+      uploadId: n.uploadId || uploadId || '', createdAt: now, dismissed: '' };
+  }));
+}
+function r34OpenChanges(email) {
+  var em = r34Lower(email), today = r34Today(), from = r34Add(today, -1), to = r34Add(today, 28);
+  return sheetToObjects(R34.CHANGES).filter(function (c) {
+    var d = r34DayKey(c.date);
+    return r34Lower(c.userEmail) === em && String(c.dismissed) !== 'yes' && d && d >= from && d <= to;
+  }).map(function (c) {
+    var d = r34DayKey(c.date);
+    return { id: c.id, date: d, label: r34Label(d), before: c.beforeText || '', after: c.afterText || '' };
+  }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+function dismissShiftChange(p) {
+  var me = v3Requester(p);
+  if (!me || !me.email) return { success: false, error: 'Sign in first' };
+  r34Ensure();
+  var row = sheetToObjects(R34.CHANGES).filter(function (c) { return String(c.id) === String(p.id); })[0];
+  if (!row) return { success: false, error: 'That highlight is already gone' };
+  if (r34Lower(row.userEmail) !== r34Lower(me.email) && !isAdminPerm(me)) return { success: false, error: 'Not your shift' };
+  updateRowById(R34.CHANGES, row.id, { dismissed: 'yes' });
+  return { success: true, data: { id: row.id } };
+}
+function r34SwapOut(s) {
+  var d = r34DayKey(s.date);
+  return { id: s.id, date: d, label: d ? r34Label(d) : '', requesterName: s.requesterName || '', partnerName: s.partnerName || '',
+    requesterEmail: r34Lower(s.requesterEmail), partnerEmail: r34Lower(s.partnerEmail), note: String(s.note || ''),
+    requesterShift: s.requesterBefore || '', partnerShift: s.partnerBefore || '', status: String(s.status || '') };
+}
+function r34PendingSwaps(dept) {
+  if (!dept) return [];
+  return sheetToObjects(R34.SWAP).filter(function (s) { return String(s.status) === 'pending' && r34DeptEq(s.department, dept); })
+    .map(r34SwapOut).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+function r34MySwaps(email) {
+  var em = r34Lower(email);
+  return sheetToObjects(R34.SWAP).filter(function (s) {
+    return String(s.status) === 'pending' && (r34Lower(s.requesterEmail) === em || r34Lower(s.partnerEmail) === em);
+  }).map(r34SwapOut);
+}
+function r34Partners(me) {
+  return sheetToObjects('Users').filter(function (u) {
+    return truthy(u.active) && r34Lower(u.email) !== r34Lower(me.email) && normDept(u.department) === normDept(me.department) && String(u.email).indexOf('@') > 0 && !isSuperPerm(u);
+  }).map(function (u) { return { email: r34Lower(u.email), name: r34UserName(u) }; })
+    .sort(function (a, b) { return a.name.localeCompare(b.name); });
+}
+/** The row that My roster actually shows for this person on this date (weekly wins over monthly). */
+function r34DecidingRow(email, date) {
+  var active = r34ActiveIds(), em = r34Lower(email), monday = r34Monday(date);
+  var rows = sheetToObjects(R34.SHIFTS).filter(function (s) {
+    return active[String(s.uploadId)] && r34Lower(s.userEmail) === em && (String(s.kind) === 'weekly' || String(s.kind) === 'monthly');
+  });
+  var weekly = rows.filter(function (s) { return String(s.kind) === 'weekly' && r34Monday(r34DayKey(s.date)) === monday; });
+  if (weekly.length) {
+    weekly = weekly.filter(function (s) { return r34DayKey(s.date) === date; });
+    weekly.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+    return weekly[0] || null;
+  }
+  var monthly = rows.filter(function (s) { return String(s.kind) === 'monthly' && r34DayKey(s.date) === date; });
+  monthly.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+  return monthly[0] || null;
+}
+function r34CopyShift(row) {
+  var o = {};
+  ['start', 'end', 'start2', 'end2', 'start3', 'end3', 'dayOff', 'code', 'leaveType', 'roleLabel', 'payType', 'position'].forEach(function (k) {
+    o[k] = row && row[k] != null ? row[k] : '';
+  });
+  return o;
+}
+function requestShiftSwap(p) {
+  var me = v3Requester(p);
+  if (!me || !me.email || isSuperPerm(me)) return { success: false, error: 'Sign in as staff first' };
+  if (!r34FlagOn()) return { success: false, error: featureOffMessage('feature_my_schedule') };
+  r34Ensure();
+  var date = r34DayKey(p.date);
+  if (!r34IsoOk(date) || date < r34Today()) return { success: false, error: 'Pick today or a later day' };
+  var partner = findUserByEmail(p.partnerEmail);
+  if (!partner || !truthy(partner.active) || isSuperPerm(partner) || r34Lower(partner.email) === r34Lower(me.email)) return { success: false, error: 'Pick a teammate' };
+  if (!me.department || normDept(partner.department) !== normDept(me.department)) return { success: false, error: 'Pick someone in ' + (me.department || 'your department') };
+  var mine = r34DecidingRow(me.email, date), theirs = r34DecidingRow(partner.email, date);
+  if (!mine) return { success: false, error: 'You have no shift on that day' };
+  if (!theirs) return { success: false, error: r34UserName(partner) + ' has no shift on that day' };
+  if (r34Fp(mine) === r34Fp(theirs)) return { success: false, error: 'Those two shifts are already the same' };
+  var note = String(p.note || '').replace(/\s+/g, ' ').trim().substring(0, 200);
+  var busy = sheetToObjects(R34.SWAP).some(function (s) {
+    if (String(s.status) !== 'pending' || r34DayKey(s.date) !== date) return false;
+    var people = [r34Lower(s.requesterEmail), r34Lower(s.partnerEmail)];
+    return people.indexOf(r34Lower(me.email)) >= 0 || people.indexOf(r34Lower(partner.email)) >= 0;
+  });
+  if (busy) return { success: false, error: 'There is already a swap waiting for this day' };
+  var id = uid('rsw'), now = nowIso();
+  r34Append(R34.SWAP, R34_SWAP_HEADERS, [{
+    id: id, requesterEmail: r34Lower(me.email), requesterName: r34UserName(me), partnerEmail: r34Lower(partner.email), partnerName: r34UserName(partner),
+    department: me.department || '', date: date, note: note, status: 'pending', requesterBefore: r34EntryText(mine), partnerBefore: r34EntryText(theirs),
+    decidedBy: '', decidedAt: '', createdAt: now
+  }]);
+  try {
+    var leads = typeof s34Approvers === 'function' ? s34Approvers(me.department, me.email) : [];
+    if (leads.length && typeof s34NotifyAll === 'function') s34NotifyAll(leads, 'Shift swap to approve', r34UserName(me) + ' wants to swap ' + r34Label(date) + ' with ' + r34UserName(partner) + (note ? ' — ' + note : ''), 'roster', id);
+  } catch (e) {}
+  return { success: true, data: { id: id, date: date, label: r34Label(date), partnerName: r34UserName(partner), status: 'pending' } };
+}
+function decideShiftSwap(p) {
+  var me = v3Requester(p);
+  if (!me || !me.email) return { success: false, error: 'Sign in first' };
+  r34Ensure();
+  var decision = String(p.decision || '').toLowerCase();
+  if (decision !== 'approve' && decision !== 'decline') return { success: false, error: 'Approve or decline' };
+  var lock = r34Lock();
+  try {
+    var row = sheetToObjects(R34.SWAP).filter(function (s) { return String(s.id) === String(p.id); })[0];
+    if (!row || String(row.status) !== 'pending') return { success: false, error: 'That request is not waiting any more' };
+    if (!isAdminPerm(me) && !(isDeptLead(me) && row.department && r34DeptEq(me.department, row.department))) return { success: false, error: 'HOD / admin only' };
+    var now = nowIso(), date = r34DayKey(row.date);
+    if (decision === 'decline') {
+      updateRowById(R34.SWAP, row.id, { status: 'declined', decidedBy: r34Lower(me.email), decidedAt: now });
+      v3Notify(row.requesterEmail, 'Shift swap declined', r34Label(date) + ' with ' + row.partnerName + ' was declined.', 'roster', row.id);
+      return { success: true, data: { id: row.id, status: 'declined' } };
+    }
+    var a = r34DecidingRow(row.requesterEmail, date), b = r34DecidingRow(row.partnerEmail, date);
+    if (!a || !b) return { success: false, error: 'One of those shifts is no longer on the roster. Decline this and ask them to request it again.' };
+    var snapA = r34CopyShift(a), snapB = r34CopyShift(b);
+    updateRowById(R34.SHIFTS, a.id, snapB);
+    updateRowById(R34.SHIFTS, b.id, snapA);
+    var beforeA = r34EntryText(snapA), afterA = r34EntryText(snapB), beforeB = r34EntryText(snapB), afterB = r34EntryText(snapA);
+    updateRowById(R34.SWAP, row.id, { status: 'approved', decidedBy: r34Lower(me.email), decidedAt: now });
+    r34WriteChanges([
+      { userEmail: row.requesterEmail, date: date, beforeText: beforeA, afterText: afterA, uploadId: a.uploadId },
+      { userEmail: row.partnerEmail, date: date, beforeText: beforeB, afterText: afterB, uploadId: b.uploadId }
+    ]);
+    v3Notify(row.requesterEmail, 'Shift updated', r34Label(date) + ': ' + beforeA + ' → ' + afterA + ' (swapped with ' + row.partnerName + ')', 'roster', row.id);
+    v3Notify(row.partnerEmail, 'Shift updated', r34Label(date) + ': ' + beforeB + ' → ' + afterB + ' (swapped with ' + row.requesterName + ')', 'roster', row.id);
+    r34Bump();
+    return { success: true, data: { id: row.id, status: 'approved', requester: beforeA + ' → ' + afterA, partner: beforeB + ' → ' + afterB } };
+  } finally { lock.releaseLock(); }
+}
+
 function routeRoster34(action, p) {
   var map = {
     getMyRoster: getMyRoster, getDepartments: getDepartments, rosterUploadStart: rosterUploadStart, rosterUploadChunk: rosterUploadChunk, rosterUploadFinish: rosterUploadFinish,
     previewRosterUpload: previewRosterUpload, previewCopyLastWeek: previewCopyLastWeek,
+    requestShiftSwap: requestShiftSwap, decideShiftSwap: decideShiftSwap, dismissShiftChange: dismissShiftChange,
     getRosterUnmatched: getRosterUnmatched, linkRosterName: linkRosterName, ignoreRosterName: ignoreRosterName, unlinkRosterName: unlinkRosterName,
     getRosterAdmin: getRosterAdmin, getRosterSettings: getRosterSettings, saveRosterSettings: saveRosterSettings,
     previewEmployeeCodes: previewEmployeeCodes, applyEmployeeCodes: applyEmployeeCodes, setEmployeeCode: setEmployeeCode,

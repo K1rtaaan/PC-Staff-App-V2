@@ -728,5 +728,94 @@ check('re-upload of the same split does not notify', again.success && store.Noti
   settings.schedule_link_required = 'false';
 })();
 
+// ---- 3.9.0: shift swaps, weekly hour warnings, mid-week change highlights ----
+(function () {
+  check('a split day is 8 hours, not the 06:30–21:00 span', run('r34SegHours', { start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' }) === 8);
+  check('an overnight segment counts across midnight', run('r34SegHours', { start: '22:00', end: '06:00' }) === 8);
+  check('a day off adds no hours', run('r34SegHours', { start: '07:00', end: '15:00', dayOff: true }) === 0);
+  const warnWeek = '2026-12-14';
+  const warnDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', warnWeek, i));
+  const warnRows = [].concat(
+    warnDays.map(d => ({ rawName: 'Sami Lal', department: 'Kitchen', date: d, start: '06:00', end: '18:00' })),
+    warnDays.map((d, i) => i === 0
+      ? { rawName: 'Vicky Singh', department: 'Kitchen', date: d, dayOff: 'yes' }
+      : { rawName: 'Vicky Singh', department: 'Kitchen', date: d, start: '08:00', end: '16:00' }),
+    [{ rawName: 'Example Staff (delete row)', department: 'Kitchen', date: warnDays[0], start: '06:00', end: '22:00' }]
+  );
+  at('2026-12-14T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky');
+  const warned = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: warnWeek, department: 'Kitchen', shifts: JSON.stringify(warnRows) });
+  const samiWarn = warned.success && warned.data.warnings.filter(w => w.name === 'Sami Lal');
+  check('preview flags a week over 48 hours with no day off', warned.success && warned.data.hoursMax === 48 && samiWarn.length === 1 && samiWarn[0].hours === 84 && samiWarn[0].daysOff === 0 && samiWarn[0].flags.some(f => /over 48h/.test(f)) && samiWarn[0].flags.some(f => /no day off/.test(f)), JSON.stringify(warned.data && warned.data.warnings));
+  check('48 hours and a day off is not flagged, and the example row is ignored', warned.success && !warned.data.warnings.some(w => w.name === 'Vicky Singh') && warned.data.examplesSkipped === 1);
+  settings.roster_max_week_hours = '40';
+  const tighter = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: warnWeek, department: 'Kitchen', shifts: JSON.stringify(warnRows) });
+  check('the weekly-hours limit is the App Setting', tighter.success && tighter.data.hoursMax === 40 && tighter.data.warnings.some(w => w.name === 'Vicky Singh' && /over 40h/.test(w.flags.join(' '))));
+  settings.roster_max_week_hours = '48';
+
+  const swapWeek = '2027-01-04';
+  const swapDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', swapWeek, i));
+  const swapRows = [].concat(
+    swapDays.map((date, i) => (i === 0 || i === 6)
+      ? { rawName: 'Sami Lal', department: 'Kitchen', date, dayOff: 'yes' }
+      : { rawName: 'Sami Lal', department: 'Kitchen', date, start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' }),
+    swapDays.map((date, i) => ({ rawName: 'Vicky Singh', department: 'Kitchen', date, cell: i === 3 ? 'OFF' : '10:00-18:00' }))
+  );
+  at('2027-01-05T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami'); T.hod = login('hod@x.com', 'pw-Praneel');
+  const swapUp = upload(T.khod, 'weekly', swapWeek, 'Kitchen', swapRows);
+  check('swap week uploaded', swapUp.success === true, JSON.stringify(swapUp).slice(0, 180));
+  const day = '2027-01-05';
+  let ask = api('requestShiftSwap', { sessionToken: T.sami, date: '2026-01-01', partnerEmail: 'khod@x.com' });
+  check('a past day cannot be swapped', ask.success === false && /later day/.test(ask.error));
+  ask = api('requestShiftSwap', { sessionToken: T.sami, date: day, partnerEmail: 'ana@x.com', note: 'please' });
+  check('a swap stays inside the department', ask.success === false && /Kitchen/.test(ask.error || ''));
+  ask = api('requestShiftSwap', { sessionToken: T.sami, date: day, partnerEmail: 'khod@x.com', note: 'dinner service' });
+  check('staff can request a swap with a teammate', ask.success && ask.data.status === 'pending' && /Vicky/.test(ask.data.partnerName), JSON.stringify(ask));
+  const swapId = ask.data && ask.data.id;
+  check('the request is stored', (store['Roster Swap Requests'] || []).some(s => s.id === swapId && s.status === 'pending' && s.note === 'dinner service' && /6:30/.test(s.requesterBefore)));
+  check('a second request for that day is refused', api('requestShiftSwap', { sessionToken: T.sami, date: day, partnerEmail: 'khod@x.com' }).success === false);
+  check('staff cannot approve their own swap', api('decideShiftSwap', { sessionToken: T.sami, id: swapId, decision: 'approve' }).success === false);
+  check('another department cannot approve it', api('decideShiftSwap', { sessionToken: T.hod, id: swapId, decision: 'approve' }).success === false);
+  const dash = api('getHodDashboard', { sessionToken: T.khod });
+  check('the HOD dashboard lists the pending swap', dash.success && (dash.data.swaps || []).some(s => s.id === swapId && /Sami/.test(s.requesterName) && /Vicky/.test(s.partnerName)));
+  const mine = api('getMyRoster', { sessionToken: T.sami });
+  check('My roster shows the pending swap and the teammate list', mine.success && (mine.data.swaps || []).some(s => s.date === day) && (mine.data.partners || []).some(p => p.email === 'khod@x.com') && !(mine.data.partners || []).some(p => p.email === 'ana@x.com'));
+  const yes = api('decideShiftSwap', { sessionToken: T.khod, id: swapId, decision: 'approve' });
+  check('approving swaps both shifts, including the split', yes.success && /6:30 – 10:30 & 17:00 – 21:00 → 10:00 – 18:00/.test(yes.data.requester) && /10:00 – 18:00 → 6:30 – 10:30 & 17:00 – 21:00/.test(yes.data.partner), JSON.stringify(yes.data || yes));
+  const samiRow = (store['Roster Shifts'] || []).filter(s => s.userEmail === 'sami@x.com' && s.date === day && s.periodKey === swapWeek).pop();
+  const vickyRow = (store['Roster Shifts'] || []).filter(s => s.userEmail === 'khod@x.com' && s.date === day && s.periodKey === swapWeek).pop();
+  check('Sami now has Vicky’s single shift', samiRow && samiRow.start === '10:00' && samiRow.end === '18:00' && !samiRow.start2, JSON.stringify(samiRow));
+  check('Vicky now has Sami’s split', vickyRow && vickyRow.start === '06:30' && vickyRow.end === '10:30' && vickyRow.start2 === '17:00' && vickyRow.end2 === '21:00', JSON.stringify(vickyRow));
+  check('both people are told what changed', store.Notifications.some(n => n.userEmail === 'sami@x.com' && n.title === 'Shift updated' && /→/.test(n.body)) && store.Notifications.some(n => n.userEmail === 'khod@x.com' && n.title === 'Shift updated' && /→/.test(n.body)));
+  const afterSwap = api('getMyRoster', { sessionToken: T.sami });
+  const swapCh = afterSwap.success && (afterSwap.data.changes || []).find(c => c.date === day);
+  check('the swapped day shows a shift-updated highlight', swapCh && /6:30/.test(swapCh.before) && /10:00/.test(swapCh.after), JSON.stringify(swapCh));
+  check('dismiss hides that highlight', api('dismissShiftChange', { sessionToken: T.sami, id: swapCh && swapCh.id }).success && !(api('getMyRoster', { sessionToken: T.sami }).data.changes || []).some(c => c.id === (swapCh && swapCh.id)));
+  const offDay = '2027-01-06';
+  const ask2 = api('requestShiftSwap', { sessionToken: T.sami, date: offDay, partnerEmail: 'khod@x.com', note: 'actually no' });
+  check('a second day can be requested', ask2.success === true, JSON.stringify(ask2));
+  const no = api('decideShiftSwap', { sessionToken: T.khod, id: ask2.data && ask2.data.id, decision: 'decline' });
+  check('declining leaves the shifts alone', no.success && no.data.status === 'declined' && (store['Roster Shifts'] || []).some(s => s.userEmail === 'sami@x.com' && s.date === offDay && s.start === '06:30' && s.start2 === '17:00'));
+  check('the requester is told it was declined', store.Notifications.some(n => n.userEmail === 'sami@x.com' && n.title === 'Shift swap declined'));
+
+  const chWeek = '2027-01-11';
+  const chDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', chWeek, i));
+  at('2027-01-12T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami');
+  const leaders = settings.feature_schedule_leaders;
+  settings.feature_schedule_leaders = 'false';
+  const first = upload(T.khod, 'weekly', chWeek, 'Kitchen', chDays.map(date => ({ rawName: 'Sami Lal', department: 'Kitchen', date, start: '07:00', end: '15:00' })));
+  const beforeNotes = store.Notifications.length;
+  const second = upload(T.khod, 'weekly', chWeek, 'Kitchen', chDays.map(date => ({ rawName: 'Sami Lal', department: 'Kitchen', date, start: date === '2027-01-12' ? '14:00' : '07:00', end: date === '2027-01-12' ? '22:00' : '15:00' })));
+  const note = store.Notifications.slice(beforeNotes).find(n => n.userEmail === 'sami@x.com' && /roster changed/i.test(n.title));
+  check('a mid-week re-upload tells them the old shift and the new one', first.success && second.success && note && /7:00 – 15:00 → 14:00 – 22:00/.test(note.body), JSON.stringify(note));
+  const shown = api('getMyRoster', { sessionToken: T.sami });
+  const ch = shown.success && (shown.data.changes || []).find(c => c.date === '2027-01-12');
+  check('My roster keeps that change until it is dismissed', ch && ch.before === '7:00 – 15:00' && ch.after === '14:00 – 22:00' && shown.data.today.text === '14:00 – 22:00', JSON.stringify(ch || shown.data && shown.data.today));
+  check('only the day that changed is highlighted', shown.success && (shown.data.changes || []).filter(c => c.date >= chWeek && c.date <= '2027-01-17').length === 1);
+  settings.feature_schedule_leaders = leaders;
+})();
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

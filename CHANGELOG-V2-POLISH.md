@@ -14,6 +14,9 @@ Version **3.9.0** (branch only — test before live; UI 3.9.0 + API 3.9.0). Reve
 | C214 | **One-tap name link.** On Unmatched names, search staff and tap a person. The spelling is saved in Roster Name Map (the existing alias) and open rows for that name are linked straight away. The next upload matches it. |
 | C215 | **On shift now.** My team for today tags each person, in Fiji time, On now, On break (between the two halves of a split), Later, or Finished. |
 | C216 | **Copy last week.** Weekly roster has “Copy last week’s roster”: the previous week’s shifts, including splits, move forward seven days into a confirm card. Download to edit first, or confirm to save. |
+| C217 | **Shift swap requests** (Pranav). On My roster, staff tap an upcoming shift, pick a teammate in their department and an optional note. The request is stored on **Roster Swap Requests**. The department HOD (and admins) see it on Home and on Schedule, with Approve and Decline. Approve exchanges the two shifts for that day, including split segments, and both people are notified. Decline leaves the roster as it is. |
+| C218 | **Hours and days off before upload** (Pranav). The confirm card adds up every segment (a 06:30–10:30 and 17:00–21:00 day is 8 hours) and counts days off. Anyone over the weekly limit (48 hours, or App Settings `roster_max_week_hours`) or with a full week and no day off is listed. The warning does not block Confirm. |
+| C219 | **Shift updated** (Pranav). When a re-upload changes a shift that was already published, the notice says the old time and the new time (`7:00 – 15:00 → 14:00 – 22:00`, splits included). My roster shows a dismissible Shift updated badge on that day until the person clears it. Stored on **Roster Shift Changes**. |
 
 ## 3.8.2 — About button removed from the page bottom (2026-10-23, LIVE)
 

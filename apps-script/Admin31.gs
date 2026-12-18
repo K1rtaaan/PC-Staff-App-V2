@@ -41,6 +41,7 @@ function a31MealSheets(p) { var m = a31Lower(p.meal); return A31_MEAL_SHEETS[m] 
 var A31_LOGGED = {
   // 3.4.0 rosters + leave allowances (big roster tabs are not snapshotted: upload again to change)
   rosterUploadFinish: ['admin', [], 'Upload the roster again to change it.'],
+  decideShiftSwap: ['dept', [], 'Swap the two shifts back, or upload the week again.'],
   linkRosterName: ['dept', ['Roster Name Map'], 'Use Unlink on the Unmatched names page.'],
   unlinkRosterName: ['dept', ['Roster Name Map'], ''],
   saveLeaveAllowance: ['admin', ['Leave Allowances'], ''],

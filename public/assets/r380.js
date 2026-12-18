@@ -232,11 +232,20 @@ async function r38LoadDash(dept){
     '<div class="grid grid-cols-3 gap-2 text-center"><div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-slate-100 font-semibold">'+onT+'</p><p class="text-[10px] text-slate-400">on shift today</p></div>'+
     '<div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-amber-200 font-semibold">'+d.dinner.notOrdered.length+'</p><p class="text-[10px] text-slate-400">no dinner yet</p></div>'+
     '<div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-sky-200 font-semibold">'+(d.approvals.leave + d.approvals.resortBoat)+'</p><p class="text-[10px] text-slate-400">to approve</p></div></div>'+
+    ((d.swaps||[]).length ? '<div class="rounded-xl border border-teal-500/40 bg-slate-900/40 p-2 space-y-2" id="r38-swaps"><p class="text-xs text-slate-100 font-semibold">Shift swaps to approve</p>'+(typeof r34SwapCardsHtml==='function'?r34SwapCardsHtml(d.swaps).replace(/r34-swap-no/g,'r38-swap-no').replace(/r34-swap-yes/g,'r38-swap-yes'):'')+'</div>' : '')+
     box('r38-d-st','On shift today', onT, sh(d.shifts.today, d.fijiNow)) + box('r38-d-sm','On shift tomorrow', onM, sh(d.shifts.tomorrow)) +
     box('r38-d-din','Tomorrow’s dinner ('+esc(d.dinner.date)+')', d.dinner.ordered.length+'/'+d.teamSize, '<p class="text-[11px] text-amber-200">Not ordered: '+(d.dinner.notOrdered.map(function(x){ return esc(x.name); }).join(', ')||'—')+'</p><p class="text-[11px] text-slate-300">Ordered: '+(d.dinner.ordered.map(function(x){ return esc(x.name)+' ('+esc(x.dish)+')'; }).join(', ')||'—')+'</p>') +
     box('r38-d-lv','Pending leave', d.leave.length, (d.leave.length ? d.leave.map(function(l){ return '<p class="text-[11px] text-slate-200">'+esc(l.name)+' · '+esc(l.from)+(l.to!==l.from?' → '+esc(l.to):'')+' <span class="text-slate-500">'+(l.status==='pending_hod'?'waiting for HOD':'waiting for manager')+'</span></p>'; }).join('') : '<p class="text-[11px] text-slate-500">None</p>') + (d.approvals.resortBoat ? '<p class="text-[11px] text-sky-200">Resort boat requests waiting for you: '+d.approvals.resortBoat+'</p>' : '') + '<button type="button" onclick="navigate(\'approvals\')" class="text-[11px] text-teal-300 mt-1">Open Approvals →</button>') +
     box('r38-d-bt','Boat movements', d.moves.today.length + d.moves.tomorrow.length, '<p class="text-[10px] uppercase text-slate-500">Today</p>'+mv(d.moves.today)+'<p class="text-[10px] uppercase text-slate-500 mt-1">Tomorrow</p>'+mv(d.moves.tomorrow));
   const dp = $('#r38-dp'); if (dp) dp.onchange = function(){ state._r38Dept = this.value; r38LoadDash(this.value); };
+  const decideSwap = async function(id, decision){
+    let r = null; try { r = await api('decideShiftSwap', { id: id, decision: decision }); } catch (e) {}
+    if (!r || !r.success) { toast((r && r.error) || 'Could not update the swap', 'error'); return; }
+    toast(decision === 'approve' ? 'Swap approved' : 'Swap declined', 'ok');
+    r38LoadDash();
+  };
+  $$('.r38-swap-yes').forEach(function(b){ b.onclick = function(){ decideSwap(b.dataset.id, 'approve'); }; });
+  $$('.r38-swap-no').forEach(function(b){ b.onclick = function(){ decideSwap(b.dataset.id, 'decline'); }; });
   const st = $('#r38-d-st'); if (st && (d.shifts.today || []).some(function(x){ return x.split; })) st.open = true;
 }
 /** Staff who are not a HOD / admin: the same "My team for today" list, without dinner and approvals. */
