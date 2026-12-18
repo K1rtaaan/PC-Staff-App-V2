@@ -1,6 +1,12 @@
 # PCR Staff App V2 Polish — Changelog
 
-Version **3.8.2** (live; UI 3.8.2 + API 3.8.1). Revert any item later by asking for its ID (e.g. “revert C7”).
+Version **3.9.0** (branch only — test before live; UI 3.9.0 + API 3.9.0). Revert any item later by asking for its ID (e.g. “revert C7”).
+
+## 3.9.0 — Split shifts on the roster template and My team for today (2026-12-18, not live)
+
+| ID | Change |
+|----|--------|
+| C209 | **Split shifts** (Delai, 18 Dec 2026: Kitchen and F&B need more than one start/end). The weekly template adds optional **Shift 2 Start** and **Shift 2 End** columns; leave them blank for a normal shift. A grid cell can also say `06:30-10:30 & 17:00-21:00`. The upload keeps each segment (`start`/`end`, `start2`/`end2`, `start3`/`end3`) instead of folding a split into one span. Real PCR workbooks (up to three time rows) store the same way. Older single-shift files upload unchanged. A split already saved as one span with the times in the note is shown as both segments. **My team for today** on Home (every staff member in the department; HODs still get the fuller team card) and My roster show `06:30–10:30 & 17:00–21:00`. Not deployed to live — review on the Test app first. |
 
 ## 3.8.2 — About button removed from the page bottom (2026-10-23, LIVE)
 

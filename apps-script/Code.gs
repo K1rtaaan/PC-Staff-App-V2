@@ -20,7 +20,7 @@
  */
 
 var SHEET_ID = '1ToLFeO3-jL7-7gBQnd-kkSe-1BpLcUxLacDaPW6YidM'; // PCR Staff App V2 (not V1)
-var APP_VERSION = '3.8.1';
+var APP_VERSION = '3.9.0';
 var SUPER_PASS = '2026'; // superadmin code (kept from 2.x — role gates first, code accepted if sent)
 var ADMIN_PASS = '2025'; // admin code (kept from 2.x)
 var SUPERADMIN_EMAIL = 'it@paradisecoveresortfiji.com';
@@ -4245,7 +4245,7 @@ var ROSTER_UPLOAD_HEADERS = [
 ];
 var ROSTER_SHIFT_HEADERS = [
   'id', 'uploadId', 'period', 'userEmail', 'userName', 'department', 'date',
-  'start', 'end', 'dayOff', 'roleLabel', 'rawName', 'createdAt'
+  'start', 'end', 'dayOff', 'roleLabel', 'rawName', 'createdAt', 'start2', 'end2', 'start3', 'end3'
 ];
 var NOTIFICATION_HEADERS = [
   'id', 'userEmail', 'title', 'body', 'kind', 'relatedId', 'read', 'createdAt'
@@ -4529,6 +4529,10 @@ function uploadRosterParsed(p) {
     if (parsedDate) parsedDate = String(parsedDate).substring(0, 10);
     var start = String(row.start || '').trim();
     var end = String(row.end || '').trim();
+    var start2 = String(row.start2 || '').trim();
+    var end2 = String(row.end2 || '').trim();
+    var start3 = String(row.start3 || '').trim();
+    var end3 = String(row.end3 || '').trim();
     var dayOff = row.dayOff === true || row.dayOff === 'TRUE' || row.dayOff === 'true' || row.dayOff === 1 ||
       /^(yes|y|off|day\s*off)$/i.test(String(row.dayOff || ''));
     var roleLabel = String(row.roleLabel || row.role || '').trim();
@@ -4567,6 +4571,10 @@ function uploadRosterParsed(p) {
       date: parsedDate,
       start: start,
       end: end,
+      start2: start2,
+      end2: end2,
+      start3: start3,
+      end3: end3,
       dayOff: dayOff,
       roleLabel: roleLabel,
       rawName: rawName,
