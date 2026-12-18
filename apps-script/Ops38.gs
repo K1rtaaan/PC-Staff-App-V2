@@ -140,20 +140,41 @@ function getHodDashboard(p) {
   var team = sheetToObjects('Users').filter(function (x) { return truthy(x.active) && normDept(x.department) === normDept(dept) && String(x.email).indexOf('@') > 0 && !/^merged\./.test(String(x.email)); });
   var teamBy = {}; team.forEach(function (x) { teamBy[String(x.email).toLowerCase()] = x; });
   var nm = function (x) { return v3Name(x) || x.email; };
-  // roster
-  var shifts = { today: [], tomorrow: [] };
+  // roster — match the calendar day even when Sheets stored a datetime or a leading apostrophe
+  var shifts = { today: [], tomorrow: [] }, otherDays = 0;
   try {
-    var active = r34ActiveIds();
+    var active = r34ActiveIds(), seen = {};
+    var pushShift = function (bucket, row) {
+      var k = bucket + '|' + String(row.name).toLowerCase() + '|' + row.start + '|' + row.end + '|' + (row.off ? 1 : 0);
+      if (seen[k]) return;
+      seen[k] = 1;
+      shifts[bucket].push(row);
+    };
     sheetToObjects(R34.SHIFTS).forEach(function (s) {
       if (!active[String(s.uploadId)]) return;
-      var d = String(s.date).replace(/^'/, '').slice(0, 10); if (d !== today && d !== tom) return;
+      var d = r34DayKey(s.date);
+      if (!d) return;
       var em = String(s.userEmail || '').toLowerCase();
-      if (!(teamBy[em] || normDept(s.department) === normDept(dept))) return;
+      if (!(teamBy[em] || normDept(s.department) === normDept(dept) || normDept(s.rosterDept) === normDept(dept))) return;
+      if (d !== today && d !== tom) { if (d >= r34Add(today, -7) && d <= r34Add(today, 14)) otherDays++; return; }
       var off = truthy(s.dayOff) || String(s.leaveType || '').trim();
-      (d === today ? shifts.today : shifts.tomorrow).push({ name: String(s.userName || em), start: r34Time(s.start) || '', end: r34Time(s.end) || '', off: !!off, note: off ? (String(s.leaveType || '') || 'Day off') : String(s.roleLabel || '') });
+      pushShift(d === today ? 'today' : 'tomorrow', { name: String(s.userName || em), start: r34Time(s.start) || '', end: r34Time(s.end) || '', off: !!off, note: off ? (String(s.leaveType || '') || 'Day off') : String(s.roleLabel || '') });
+    });
+    // Names that never matched a staff account live in Roster Unmatched, not Roster Shifts. Show them so the team list is not blank.
+    sheetToObjects(R34.UNM).forEach(function (u) {
+      if (String(u.status) !== 'open' || !active[String(u.uploadId)]) return;
+      if (!(normDept(u.department) === normDept(dept) || String(u.department).toUpperCase() === 'ALL')) return;
+      r34Json(u.shiftsJson, []).forEach(function (s) {
+        var d = r34DayKey(s.date);
+        if (d !== today && d !== tom) return;
+        var off = truthy(s.dayOff) || String(s.leaveType || '').trim();
+        var note = off ? (String(s.leaveType || '') || 'Day off') : String(s.roleLabel || '');
+        pushShift(d === today ? 'today' : 'tomorrow', { name: String(u.rawName || 'Unmatched'), start: r34Time(s.start) || '', end: r34Time(s.end) || '', off: !!off, note: (note ? note + ' · ' : '') + 'not linked', unmatched: true });
+      });
     });
     ['today', 'tomorrow'].forEach(function (k) { shifts[k].sort(function (a, b) { return (a.off - b.off) || String(a.start).localeCompare(String(b.start)) || a.name.localeCompare(b.name); }); });
   } catch (e) {}
+  var rosterNote = (!shifts.today.length && !shifts.tomorrow.length && otherDays) ? ('This department has roster rows, but none for today or tomorrow (Fiji). The latest upload may be for another week — re-upload the file for the week of ' + r34Label(r34Monday(today)) + '.') : '';
   // dinner tomorrow
   var ordered = {};
   sheetToObjects('Dinner Orders').forEach(function (o) { if (v3Date(o.serviceDate) === tom && !/cancel|declin|reject/i.test(String(o.status))) ordered[String(o.userEmail).toLowerCase()] = String(o.mealChoice || ''); });
@@ -178,7 +199,7 @@ function getHodDashboard(p) {
     var r = runs[String(b.runId)], em = String(b.userEmail).toLowerCase(); if (!r || !teamBy[em] || /cancel/i.test(String(b.status))) return;
     (v3Date(r.date) === today ? moves.today : moves.tomorrow).push({ name: nm(teamBy[em]), boat: 'Village ' + (r34Time(r.time) || String(r.time)), route: String(r.route || ''), status: String(b.status || 'booked') });
   });
-  return { success: true, data: { department: dept, today: today, tomorrow: tom, teamSize: team.length, shifts: shifts, dinner: dinner, leave: leave,
+  return { success: true, data: { department: dept, today: today, tomorrow: tom, teamSize: team.length, shifts: shifts, rosterNote: rosterNote, dinner: dinner, leave: leave,
     approvals: { leave: leave.filter(function (l) { return l.status === (admin ? 'pending_manager' : 'pending_hod') || (admin && l.status === 'pending_hod'); }).length, resortBoat: resortPending }, moves: moves, isAdmin: admin } };
 }
 

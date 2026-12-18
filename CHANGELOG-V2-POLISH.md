@@ -1,6 +1,12 @@
 # PCR Staff App V2 Polish — Changelog
 
-Version **3.8.2** (live; UI 3.8.2 + API 3.8.1). Revert any item later by asking for its ID (e.g. “revert C7”).
+Version **3.8.3** (pending review; UI 3.8.3 + API 3.8.1). Revert any item later by asking for its ID (e.g. “revert C7”).
+
+## 3.8.3 — Home roster visible again (2026-12-18, not deployed)
+
+| ID | Change |
+|----|--------|
+| C209 | **Rosters missing on Home** (Pranav: department rosters uploaded / due 16 Dec 2026 still not on the home screen). Three code causes. (1) `feature_schedule_leaders` (turned on by the 3.7.1 import) hid the personal roster card and bounced staff off Schedule. Staff now see Home and Schedule whenever My Schedule is on; the flag only limits change notices and Saturday reminders. (2) On a Friday the weekly upload selected next week when it was empty, then remapped a PCR workbook (including a file named week ending 16 Dec) onto that Monday, so today had no rows. The upload now keeps the week in the file name or on the sheet, and an empty current week is selected before next week. (3) A Sheets date or period key stored as a datetime or with a leading apostrophe no longer misses “today” on the personal roster or My team today. Unmatched names show on the team list. Already-saved rows that were remapped onto the wrong week need a re-upload after this Apps Script is deployed. UI cache `pcr-staff-v3.8.3`; API stays 3.8.1. Not deployed. |
 
 ## 3.8.2 — About button removed from the page bottom (2026-10-23, LIVE)
 
