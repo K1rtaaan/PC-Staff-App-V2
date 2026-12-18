@@ -906,7 +906,9 @@ function v3OrdersGrid(){
    Hidden (plain Bula card) for superadmin, the demo and when Schedule is off; a locked account gets the "open Schedule to link" line. */
 function v352RosterBlock(){
   if (state.demo || !r34On() || v3IsSuper()) return '';
-  const d = cachePeek('r34my');
+  const today = (typeof fijiDateString === 'function') ? fijiDateString() : '';
+  let d = cachePeek('r34my');
+  if (d && today && d.today && d.today.date && d.today.date !== today) d = null; // cached "today" is a previous Fiji day
   if (!d) { v351LoadRoster(); return ''; }
   const open = ' role="button" tabindex="0" onclick="navigate(\'schedule\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();navigate(\'schedule\');}"';
   const cls = ' class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-3 space-y-2 min-w-0 cursor-pointer"';
@@ -3014,8 +3016,8 @@ setTimeout(function(){
   try { if (typeof state === 'undefined' || state.demo || /[?&]demo=1/.test(location.search) || typeof api !== 'function') return; } catch (e) { return; }
   api('getDepartments', {}).then(function(r){ if (r && r.success && r.data && Array.isArray(r.data.departments)) { try { localStorage.setItem('pcr_depts_340', JSON.stringify(r.data.departments)); } catch (e) {} if (typeof pcrMergeDepartments === 'function') pcrMergeDepartments(r.data.departments); } }).catch(function(){});
 }, 1200);
-function r34On(){ return !!state.user && !v3IsSuper() && featureOn('feature_my_schedule') && r36SchedAllowed(); }
-function r36SchedAllowed(){ return !featureOn('feature_schedule_leaders') || v3IsSuper() || v3Has('admin') || v3Has('hod') || v3IsAsst(); } // 3.6.0 leaders-only mode
+function r34On(){ return !!state.user && !v3IsSuper() && featureOn('feature_my_schedule'); } // 3.8.3: Home and Schedule stay visible for staff. feature_schedule_leaders only limits notices.
+function r36SchedAllowed(){ return !featureOn('feature_schedule_leaders') || v3IsSuper() || v3Has('admin') || v3Has('hod') || v3IsAsst(); } // 3.6.0 who receives leaders-only roster notices (does not hide the roster)
 (function(){
   const baseNav = navItems;
   navItems = function(){
@@ -3290,6 +3292,13 @@ function r34LooksSplit(r){
   if (r.start2 || r.end2 || r.start3 || r.end3) return true;
   return /\d[:.]?\d*\s*[-–—]\s*\d.*(?:&|\band\b|,|\/).*\d[:.]?\d*\s*[-–—]\s*\d/.test(String(r.cell || r.code || r.start || ''));
 }
+/** Unedited template rows. Renaming the person (removing “delete row”) keeps the row. */
+function r34ExampleName(name){
+  const n = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+  if (!n) return false;
+  if (/\(\s*delete\s+row\s*\)/i.test(n)) return true;
+  return /^(example person|example staff|split shift example|third person)$/i.test(n);
+}
 const R34_COLS = { name:/^(name|staffname|employee|employeename|staff|fullname)$/, department:/^(department|dept|section|team)$/, date:/^(date|day|shiftdate)$/,
   start:/^(start|starttime|from|timein|in|begin)$/, end:/^(end|endtime|to|timeout|out|finish)$/, dayOff:/^(dayoff|off|rdo|isdayoff)$/, code:/^(code|shift|status|type|leave|leavecode)$/, role:/^(role|position|notes|note|remarks)$/,
   employeeCode:/^(employeecode|empcode|staffcode|payrollcode|newcode|empno|employeeno|employeenumber|staffno|glcode|codeno)$/ }; // 3.4.0: matched first when present
@@ -3365,7 +3374,7 @@ function r34ParseTable(t, per, opts){
     }
   }
   if (hi < 0) return { layout:'', rows: [], warnings: ['Could not find the header row. Use the template: Name, Department, Date, Start, End, Day off, Code — or names down the side and dates across the top.'] };
-  let section = '';
+  let section = '', examples = 0;
   for (let i = hi + 1; i < raw.length; i++) {
     const R = raw[i]||[], X = txt[i]||[];
     const filled = X.map(function(v){ return String(v).trim(); }).filter(Boolean);
@@ -3373,6 +3382,7 @@ function r34ParseTable(t, per, opts){
     const name = String(X[cols.name]||'').trim();
     if (filled.length === 1 && name && cols.department === undefined) { section = deptOf(name) || name; continue; } // department heading row
     if (!name || /^(name|total|totals)$/i.test(name)) continue;
+    if (r34ExampleName(name)) { examples++; continue; }
     const dep = opts.weekly ? opts.department : (cols.department !== undefined ? (deptOf(X[cols.department]) || String(X[cols.department]||'').trim()) : section);
     if (layout === 'rows') {
       const date = r34DateOf(R[cols.date], X[cols.date], per);
@@ -3396,7 +3406,8 @@ function r34ParseTable(t, per, opts){
     }
   }
   if (!opts.weekly && opts.allDept && !rows.some(function(r){ return r.department; })) warnings.push('No department column or department heading rows found — names are matched across all departments (exact full names only).');
-  return { layout: layout, rows: rows, warnings: warnings };
+  if (examples) warnings.push(examples + ' example row' + (examples === 1 ? '' : 's') + ' skipped. Delete rows named “Example Staff (delete row)”, or rename them to a real person.');
+  return { layout: layout, rows: rows, warnings: warnings, examplesSkipped: examples };
 }
 
 /* PCR weekly roster workbook (the real files): one sheet per department; row 1–3 = day names + real date cells in every
@@ -3484,6 +3495,7 @@ function r34ParseWorkbook(sheets, per, opts){
       blk.rows.push({ pr: pr, tx: tx, a: a });
     }
     blocks.forEach(function(b){
+      if (r34ExampleName(b.name)) return;
       if (!b.pay && !b.pairs && !b.rows.some(function(r){ return r.tx.some(function(t){ return t.length; }); })) return; // a heading with nothing under it
       res.people++;
       // 3.4.1: pay type + position / notes from column A of the block (rows under the name; "Hourly", "Salary", "Wage", "supervisor", "56 Hours"…)
@@ -3513,10 +3525,10 @@ function r34ParseWorkbook(sheets, per, opts){
   });
   return out;
 }
-/** "Roster we 05 APRIL 26.xlsx" / "ROSTER WE 02ND AUGUST 2026" → the Monday of that week ('' = no week-ending date in the name) */
+/** "Roster we 05 APRIL 26.xlsx" / "ROSTER W.E. 20 DEC 2026" / "week ending 16 December 2026" → the Monday of that week ('' = no week-ending date in the name) */
 function r34FileWeek(name){
   const MON = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
-  const m = String(name||'').match(/\bw\/?e\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?\s*(\d{2,4})?/i);
+  const m = String(name||'').match(/\b(?:week\s*ending|w\s*[\.\/]?\s*e)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?\s*(\d{2,4})?/i);
   if (!m || !MON[m[2].toLowerCase()]) return '';
   const y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : new Date().getFullYear();
   const sun = y+'-'+String(MON[m[2].toLowerCase()]).padStart(2,'0')+'-'+String(m[1]).padStart(2,'0');
@@ -3526,8 +3538,14 @@ function r34FileWeek(name){
 /** the Monday most department sheets agree on ('' = none) */
 function r34SheetsWeek(sheets, opts){
   const n = {};
-  r34ParseWorkbook(sheets, { start:'1900-01-01', end:'2999-12-31' }, opts || {}).forEach(function(x){ if (x.dates.length >= 5) { const m = r34Monday(x.dates[0]); n[m] = (n[m]||0) + 1; } });
-  const best = Object.keys(n).sort(function(a, b){ return n[b] - n[a]; })[0];
+  r34ParseWorkbook(sheets, { start:'1900-01-01', end:'2999-12-31' }, opts || {}).forEach(function(x){
+    if (x.dates.length < 5) return;
+    const weeks = {};
+    x.dates.forEach(function(dt){ if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return; const m = r34Monday(dt); weeks[m] = (weeks[m]||0)+1; });
+    const best = Object.keys(weeks).sort(function(a, b){ return weeks[b] - weeks[a] || (a < b ? -1 : 1); })[0];
+    if (best) n[best] = (n[best]||0)+1;
+  });
+  const best = Object.keys(n).sort(function(a, b){ return n[b] - n[a] || (a < b ? -1 : 1); })[0];
   return best || '';
 }
 /** the week to use for a whole-resort workbook: the file name wins (dates inside are often stale / typo'd), else the sheets' majority */
@@ -3551,13 +3569,13 @@ function r34TemplateRows(kind, key, dept){
   for (let d = per.start; d <= per.end; d = r34Add(d,1)) days.push(d);
   if (kind === 'weekly') {
     // [name, start, end, shift2 start, shift2 end, day-off weekday]. Shift 2 columns stay blank for a normal shift.
-    const ex = [['Example Person', '07:00', '15:00', '', '', 1], ['Split Shift Example', '06:30', '10:30', '17:00', '21:00', 2]];
+    const ex = [['Example Staff (delete row)', '07:00', '15:00', '', '', 1], ['Example Staff split (delete row)', '06:30', '10:30', '17:00', '21:00', 2]];
     const out = [['Name','Department','Date','Start','End','Shift 2 Start','Shift 2 End','Day off','Code','Notes','Employee code']];
     ex.forEach(function(e){ days.forEach(function(d, i){ const off = (i % 7) === e[5] || (i % 7) === e[5] + 1; out.push([e[0], dept || 'Your department', d, off ? '' : e[1], off ? '' : e[2], off ? '' : e[3], off ? '' : e[4], off ? 'yes' : '', '', '', '']); }); });
     return { aoa: out, dates: [] };
   }
   const head = ['Name','Department'].concat(days);
-  const ex = [['Example Person','Housekeeping','7-3',[5,6]], ['Split Shift Example','Kitchen','06:30-10:30 & 17:00-21:00',[0,1]], ['Third Person','Front Office','2pm-10pm',[2]]];
+  const ex = [['Example Staff (delete row)','Housekeeping','7-3',[5,6]], ['Example Staff split (delete row)','Kitchen','06:30-10:30 & 17:00-21:00',[0,1]]];
   const out = [head].concat(ex.map(function(e){ return [e[0], e[1]].concat(days.map(function(d, i){ const wd = (r34D(d).getUTCDay()+6)%7; return e[3].indexOf(wd) >= 0 ? 'OFF' : (i === 9 && e[0] === 'Third Person' ? 'AL' : e[2]); })); }));
   return { aoa: out, dates: days };
 }
@@ -3592,7 +3610,7 @@ async function r34RenderUpload(kind){
   state._r34Codes = d.codes; state._r34Admin = d;
   if (kind === 'weekly') state._r34Dept = d.department;
   const sel = state._r34Period && d.periods.some(function(p){ return p.key === state._r34Period && state._r34PeriodKind === kind; }) ? state._r34Period :
-    ((d.periods.find(function(p){ return p.next && !p.uploads.length; }) || d.periods.find(function(p){ return !p.uploads.length; }) || d.periods.find(function(p){ return p.current; }) || d.periods[0] || {}).key);
+    ((d.periods.find(function(p){ return p.current && !p.uploads.length; }) || d.periods.find(function(p){ return p.next && !p.uploads.length; }) || d.periods.find(function(p){ return !p.uploads.length; }) || d.periods.find(function(p){ return p.current; }) || d.periods[0] || {}).key);
   state._r34Period = sel; state._r34PeriodKind = kind;
   let html = '';
   if (kind === 'weekly' && v3IsAdmin()) html += v3Card('<label class="text-[11px] text-slate-400">Department</label><select id="r34-dept" class="ui-input w-full">'+'<option value="ALL"'+(d.department==='ALL'?' selected':'')+'>All departments (whole-resort workbook)</option>'+(d.departments||[]).map(function(x){ return '<option'+(x===d.department?' selected':'')+'>'+esc(x)+'</option>'; }).join('')+'</select>');
@@ -3607,7 +3625,8 @@ async function r34RenderUpload(kind){
   html += v3Card(v3Title('fa-file-arrow-up','Upload · '+esc(lab))+
     '<div class="grid grid-cols-2 gap-2"><button type="button" class="r34-tpl rounded-lg py-2 text-xs border border-slate-600 text-slate-200" data-f="xlsx"><i class="fa-solid fa-file-excel mr-1"></i>Template XLSX</button><button type="button" class="r34-tpl rounded-lg py-2 text-xs border border-slate-600 text-slate-200" data-f="csv"><i class="fa-solid fa-file-csv mr-1"></i>Template CSV</button></div>'+
     '<p class="text-[10px] text-slate-500">'+(kind === 'weekly' ? 'Rows: Name, Department, Date, Start, End, optional Shift 2 Start, Shift 2 End, Day off, Code — or a grid (names down the side, dates across the top).' : 'Grid: names down the side, dates across the top, a Department column (or department heading rows) — or rows: Name, Department, Date, Start, End, optional Shift 2 Start / Shift 2 End, Day off, Code.')+
-    ' A normal shift uses Start and End only; leave Shift 2 blank. A split shift (Kitchen, F&amp;B) fills both, or one cell: 06:30-10:30 &amp; 17:00-21:00. Also 07:00-15:00, 7-3, OFF, AL, SL, PH. Older files with only Start and End still upload. Real Excel date cells are read as dates; written dates like 5/10 are read as day/month unless only month/day fits the period.</p>'+
+    ' A normal shift uses Start and End only; leave Shift 2 blank. A split shift (Kitchen, F&amp;B) fills both, or one cell: 06:30-10:30 &amp; 17:00-21:00. The template includes two example rows — delete them or they are skipped. Also 07:00-15:00, 7-3, OFF, AL, SL, PH. Older files with only Start and End still upload. Real Excel date cells are read as dates; written dates like 5/10 are read as day/month unless only month/day fits the period.</p>'+
+    (kind === 'weekly' ? '<button type="button" id="r34-copy-last" class="w-full rounded-lg py-3 min-h-[44px] text-xs border border-teal-500/40 text-teal-100"><i class="fa-solid fa-copy mr-1"></i>Copy last week’s roster</button>' : '')+
     '<input id="r34-file" type="file" accept=".xlsx,.xlsm,.xls,.csv"'+(kind !== 'weekly' ? ' multiple' : '')+' class="w-full text-xs text-slate-200"/><div id="r34-preview"></div>', 'r34-upcard');
   if (kind === 'monthly' && d.weeks) html += r34WeeksCard(d);
   if ((d.released||[]).length) html += r34ReleasedCard(d.released);
@@ -3621,6 +3640,7 @@ async function r34RenderUpload(kind){
   const ds = $('#r34-dept'); if (ds) ds.onchange = function(){ state._r34Dept = this.value; r34RenderUpload(kind); };
   $$('.r34-per').forEach(function(b){ b.onclick = function(){ state._r34Period = b.dataset.k; r34RenderUpload(kind); }; });
   $$('.r34-tpl').forEach(function(b){ b.onclick = function(){ r34Template(kind, sel, d.department, b.dataset.f).catch(function(e){ toast(e.message||'Template failed','error'); }); }; });
+  const copyBtn = $('#r34-copy-last'); if (copyBtn) copyBtn.onclick = function(){ r34CopyLastWeek(sel, d); };
   $('#r34-file').onchange = function(){ const fs = Array.from(this.files || []); state._r34Sheet = ''; if (!fs.length) return; r34PickFiles(kind, sel, d, fs); };
 }
 /** one file → the single-upload preview (template / grid / one workbook for a department); several files or an admin whole-resort workbook → one upload per week */
@@ -3635,13 +3655,20 @@ async function r34PickFiles(kind, key, d, files){
 }
 async function r34Preview(kind, key, d, file){
   const box = $('#r34-preview'); box.innerHTML = v3Loading();
-  let t, parsed;
-  const per = r34PeriodOf(kind, key);
+  let t, parsed, per, useKey = key;
   let wb = null;
   try {
     t = await r34ReadFile(file);
+    // 3.8.3: a PCR workbook is the week in its file name (or the dates on the sheet), not whatever week is selected.
+    // On a Friday the selector prefers next week, and remap used to rewrite this week's columns onto that Monday,
+    // so Home (today) and My team today found no rows.
+    if (kind === 'weekly' && t && t.sheets) {
+      const detected = r34WorkbookWeek(file.name, t.sheets, { codes: d.codes || {}, departments: d.departments || [] });
+      if (detected.week && detected.week !== key) useKey = detected.week;
+    }
+    per = r34PeriodOf(kind, useKey);
     wb = r34WorkbookPick(kind, per, d, t);
-    if (wb && kind === 'weekly') { const fw = r34FileWeek(file.name); if (fw && fw !== per.start) wb.parsed.warnings.unshift('The file name says the week of '+r34Short(fw)+', but you are uploading for the week of '+r34Short(per.start)+'. Pick the right week above if that is wrong.'); }
+    if (wb && kind === 'weekly' && useKey !== key) wb.parsed.warnings.unshift('This file is the week of '+r34Short(useKey)+' – '+r34Short(r34Add(useKey, 6))+' (from the file name or the dates on the sheet). It will be saved for that week, so Home shows it on those days. The week selected above was '+r34Short(key)+'.');
     parsed = wb ? wb.parsed : r34ParseTable(t, per, { weekly: kind === 'weekly', department: d.department, allDept: kind !== 'weekly' || d.department === 'ALL', departments: d.departments });
   }
   catch (e) { box.innerHTML = '<p class="text-xs text-rose-200">'+esc(e.message||'Could not read the file')+'</p>'; return; }
@@ -3650,17 +3677,83 @@ async function r34Preview(kind, key, d, file){
   const codes = {}; rows.forEach(function(r){ const c = String(r.cell||r.code||'').trim().toUpperCase(); if (c && !/\d/.test(c)) codes[c] = (codes[c]||0)+1; });
   const known = function(c){ return d.codes && (d.codes[c] !== undefined || (wb && r34IsCode(c, d.codes))); };
   const unknown = Object.keys(codes).filter(function(c){ return !known(c); });
-  state._r34Parsed = { kind: kind, key: key, rows: rows, file: file.name, layout: parsed.layout, department: kind === 'weekly' ? d.department : 'ALL' };
+  const splitPeople = {};
+  rows.forEach(function(r){ if (r34LooksSplit(r)) splitPeople[String(r.rawName).toLowerCase()+'|'+r.department] = 1; });
+  state._r34Parsed = { kind: kind, key: useKey, rows: rows, file: file.name, layout: parsed.layout, department: kind === 'weekly' ? d.department : 'ALL' };
+  const weekLabel = r34Short(per.start) + ' – ' + r34Short(per.end);
   box.innerHTML = '<div class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-3 space-y-1 text-xs" id="r34-prev">'+
     '<p class="text-slate-100 font-semibold">'+esc(file.name)+' · '+(parsed.layout==='workbook'?'PCR roster workbook':parsed.layout==='grid'?'grid (names × dates)':parsed.layout==='rows'?'rows':'?')+'</p>'+
     (wb ? wb.html : '')+
-    '<p class="text-slate-300">'+rows.length+' entries · '+Object.keys(names).length+' names'+(outside?' · <span class="text-amber-300">'+outside+' outside '+esc(r34Short(per.start))+' – '+esc(r34Short(per.end))+' (skipped)</span>':'')+(rows.some(r34LooksSplit)?' · <span class="text-teal-200">'+rows.filter(r34LooksSplit).length+' split shift'+(rows.filter(r34LooksSplit).length===1?'':'s')+'</span>':'')+'</p>'+
     (Object.keys(codes).length ? '<p class="text-slate-400">Codes: '+Object.keys(codes).map(function(c){ return esc(c)+' ×'+codes[c]+(d.codes && d.codes[c] ? ' = '+esc(d.codes[c]) : known(c) ? ' = leave/off (spelling variant)' : ' <span class="text-amber-300">(not a leave code)</span>'); }).join(', ')+'</p>' : '')+
     parsed.warnings.map(function(w){ return '<p class="text-amber-200">'+esc(w)+'</p>'; }).join('')+
     (unknown.length ? '<p class="text-amber-200">Unknown codes are stored as text (not leave). Add them in Leave allowances & codes to count them.</p>' : '')+
-    '</div>'+(rows.length ? '<button type="button" id="r34-send" class="btn-primary w-full rounded-xl py-3 text-sm font-semibold text-white mt-2"><i class="fa-solid fa-cloud-arrow-up mr-1"></i>Upload '+rows.length+' entries</button>' : '')+'<div id="r34-prog"></div>';
-  const sb = $('#r34-send'); if (sb) sb.onclick = function(){ sb.disabled = true; r34Send(kind).finally(function(){ sb.disabled = false; }); };
+    '</div>'+(rows.length ? r34ConfirmHtml({ file: file.name, week: weekLabel, department: state._r34Parsed.department, staff: Object.keys(names).length, split: Object.keys(splitPeople).length, entries: rows.length, outside: outside, examples: parsed.examplesSkipped || 0, unmatchedHtml: '<p class="text-slate-500">Checking names…</p>' }) : '<p class="text-xs text-amber-200 mt-2">Nothing to upload.</p>');
+  r34BindConfirm(kind, function(){ const f = $('#r34-file'); if (f) f.value = ''; });
+  if (rows.length) r34FillUnmatched(kind, useKey, state._r34Parsed.department, rows);
   const ss = $('#r34-sheet'); if (ss) ss.onchange = function(){ state._r34Sheet = this.value; r34Preview(kind, key, d, file); };
+}
+function r34ConfirmHtml(s){
+  return '<div class="rounded-xl bg-slate-900/50 border border-teal-500/40 p-3 space-y-2 text-xs mt-2" id="r34-confirm">'+
+    '<p class="text-slate-100 font-semibold">Check this roster before saving</p>'+
+    '<p class="text-slate-400 break-words" id="r34-confirm-file">'+esc(s.file||'')+'</p>'+
+    '<div class="grid grid-cols-2 gap-2 text-center">'+
+      '<div class="rounded-lg bg-slate-950/50 p-2 min-w-0"><p class="text-[12px] text-slate-100 font-semibold break-words" id="r34-confirm-week">'+esc(s.week||'')+'</p><p class="text-[10px] text-slate-400">Week</p></div>'+
+      '<div class="rounded-lg bg-slate-950/50 p-2 min-w-0"><p class="text-[12px] text-slate-100 font-semibold break-words" id="r34-confirm-dept">'+esc(s.department||'—')+'</p><p class="text-[10px] text-slate-400">Department</p></div>'+
+      '<div class="rounded-lg bg-slate-950/50 p-2"><p class="text-sm text-slate-100 font-semibold" id="r34-confirm-staff">'+Number(s.staff||0)+'</p><p class="text-[10px] text-slate-400">Staff</p></div>'+
+      '<div class="rounded-lg bg-slate-950/50 p-2"><p class="text-sm text-teal-200 font-semibold" id="r34-confirm-split">'+Number(s.split||0)+'</p><p class="text-[10px] text-slate-400">Split shifts</p></div></div>'+
+    '<p class="text-slate-400" id="r34-confirm-entries">'+Number(s.entries||0)+' entries'+(s.outside?' · '+s.outside+' outside this week':'')+(s.examples?' · '+s.examples+' example rows skipped':'')+'</p>'+
+    (s.note ? '<p class="text-amber-200" id="r34-confirm-note">'+esc(s.note)+'</p>' : '')+
+    '<div id="r34-confirm-unm">'+(s.unmatchedHtml||'')+'</div>'+(s.extra||'')+'</div>'+
+    '<div class="grid grid-cols-2 gap-2 mt-2"><button type="button" id="r34-cancel" class="rounded-xl py-3 text-sm border border-slate-600 text-slate-200">Cancel</button>'+
+    '<button type="button" id="'+(s.sendId||'r34-send')+'" class="btn-primary rounded-xl py-3 text-sm font-semibold text-white">Confirm upload</button></div>'+
+    (s.download ? '<button type="button" id="r34-copy-dl" class="w-full rounded-lg py-2 text-xs border border-slate-600 text-slate-200 mt-2">Download to edit first</button>' : '')+
+    '<div id="r34-prog"></div>';
+}
+function r34UnmatchedLine(list, n){
+  n = n == null ? (list ? list.length : 0) : n;
+  if (!n) return '<p class="text-emerald-200" id="r34-confirm-matched">Every name matches a staff account.</p>';
+  return '<p class="text-amber-200" id="r34-confirm-unmatched">'+n+' unmatched: '+esc((list||[]).slice(0,8).map(function(u){ return u.rawName; }).join(', '))+(n>8?'…':'')+'. Link them after upload.</p>';
+}
+function r34BindConfirm(kind, onCancel){
+  const sb = $('#r34-send'); if (sb) sb.onclick = function(){ sb.disabled = true; r34Send(kind).finally(function(){ sb.disabled = false; }); };
+  const cb = $('#r34-cancel'); if (cb) cb.onclick = function(){ state._r34Parsed = null; const box = $('#r34-preview'); if (box) box.innerHTML = ''; if (onCancel) onCancel(); };
+}
+async function r34FillUnmatched(kind, key, dept, rows){
+  const host = $('#r34-confirm-unm'); if (!host) return;
+  let r = null; try { r = await api('previewRosterUpload', { kind: kind, periodKey: key, department: dept, shifts: rows }); } catch (e) {}
+  if (!$('#r34-confirm-unm') || state._r34Parsed == null) return;
+  if (!r || !r.success) { host.innerHTML = '<p class="text-slate-500">Names are checked when you confirm.</p>'; return; }
+  const data = r.data || {};
+  const staff = $('#r34-confirm-staff'); if (staff && data.staff != null) staff.textContent = String(data.staff);
+  const split = $('#r34-confirm-split'); if (split && data.split != null) split.textContent = String(data.split);
+  host.innerHTML = r34UnmatchedLine(data.unmatched, data.unmatchedCount);
+}
+async function r34CopyLastWeek(key, d){
+  const box = $('#r34-preview'); if (!box) return;
+  box.innerHTML = v3Loading();
+  let r = null; try { r = await api('previewCopyLastWeek', { periodKey: key, department: d.department }); } catch (e) { r = { success: false, error: e.message }; }
+  if (!r || !r.success) { box.innerHTML = '<p class="text-xs text-amber-200">' + esc((r && r.error) || 'Could not copy last week') + '</p>'; return; }
+  const data = r.data || {}, rows = data.rows || [];
+  state._r34Parsed = { kind: 'weekly', key: data.target || key, rows: rows, file: 'Copy of ' + (data.sourceLabel || 'last week'), layout: 'rows', department: d.department };
+  const has = (d.periods || []).some(function(p){ return p.key === (data.target || key) && p.uploads && p.uploads.length; });
+  box.innerHTML = r34ConfirmHtml({
+    file: 'Week of ' + (data.sourceLabel || '') + ' → ' + (data.targetLabel || ''),
+    week: data.targetLabel || '', department: data.department || d.department, staff: data.staff, split: data.split, entries: rows.length,
+    note: 'Nothing is saved until you confirm.' + (has ? ' This replaces the roster already saved for that week.' : ''),
+    unmatchedHtml: r34UnmatchedLine(data.unmatched, data.unmatchedCount), download: true
+  });
+  r34BindConfirm('weekly', null);
+  const dl = $('#r34-copy-dl'); if (dl) dl.onclick = function(){ r34DownloadRows(rows, 'pcr-copy-' + (data.target || key) + '.xlsx'); };
+}
+async function r34DownloadRows(rows, name){
+  const head = ['Name','Department','Date','Start','End','Shift 2 Start','Shift 2 End','Day off','Code','Notes','Employee code'];
+  const aoa = [head].concat((rows||[]).map(function(r){ return [r.rawName, r.department, r.date, r.start||'', r.end||'', r.start2||'', r.end2||'', r.dayOff||'', r.code||'', r.roleLabel||'', '']; }));
+  await ensureSheetJS();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = head.map(function(h){ return { wch: Math.max(12, h.length + 1) }; });
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Roster');
+  const out = XLSX.write(wb, { bookType:'xlsx', type:'array' });
+  downloadBlob(name, new Blob([out], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
 /** The real PCR layout (one sheet per department, a Mon–Sun date row, blocks of name / role / pay / time rows).
  *  An HOD (or an admin uploading for one department) gets the sheet of their department; admin "ALL" or monthly gets every sheet.
@@ -3793,8 +3886,9 @@ async function r34PreviewMany(kind, key, d, files){
         (x.dupOf ? '<p class="text-amber-200 r34-dup"><i class="fa-solid fa-clone mr-1"></i>Possible duplicate: same shifts as '+esc(x.dupOf)+'.</p>' : '')+
         (x.sameWeek && kind === 'weekly' ? '<p class="text-amber-200">Same week as '+esc(x.sameWeek)+' — skipped (upload one file per week).</p>' : '')+'</div>';
     }).join('')+(monthNote ? '<p class="text-amber-200">'+monthNote+'</p>' : '')+'</div>'+
-    (total ? '<button type="button" id="r34-send-many" class="btn-primary w-full rounded-xl py-3 text-sm font-semibold text-white mt-2"><i class="fa-solid fa-cloud-arrow-up mr-1"></i>Upload '+(kind === 'archive' ? total+' entries' : state._r34Many.items.length+' week'+(state._r34Many.items.length>1?'s':'')+' ('+total+' entries)')+'</button>' : '')+'<div id="r34-prog"></div>';
+    (total ? '<div class="rounded-xl border border-teal-500/40 p-3 space-y-1 text-xs" id="r34-confirm"><p class="text-slate-100 font-semibold">Check before saving</p><p id="r34-confirm-staff">'+state._r34Many.items.reduce(function(a,x){ return a + x.sheets.reduce(function(n,s){ return n + s.people; }, 0); }, 0)+' staff across '+state._r34Many.items.length+' file'+(state._r34Many.items.length===1?'':'s')+'</p><p id="r34-confirm-split">'+state._r34Many.items.reduce(function(a,x){ return a + x.rows.filter(r34LooksSplit).length; }, 0)+' split-shift entries</p><p class="text-slate-400">Unmatched names are listed after you confirm. Nothing is saved until then.</p></div><div class="grid grid-cols-2 gap-2 mt-2"><button type="button" id="r34-cancel" class="rounded-xl py-3 text-sm border border-slate-600 text-slate-200">Cancel</button><button type="button" id="r34-send-many" class="btn-primary rounded-xl py-3 text-sm font-semibold text-white">Confirm upload</button></div>' : '')+'<div id="r34-prog"></div>';
   const sb = $('#r34-send-many'); if (sb) sb.onclick = function(){ sb.disabled = true; r34SendMany().finally(function(){ sb.disabled = false; }); };
+  const cancelMany = $('#r34-cancel'); if (cancelMany) cancelMany.onclick = function(){ state._r34Many = null; const b = $('#r34-preview'); if (b) b.innerHTML = ''; const f = $('#r34-file'); if (f) f.value = ''; };
 }
 async function r34SendMany(){
   const M = state._r34Many; if (!M) return;
@@ -3822,13 +3916,14 @@ async function r34RenderUnmatched(){
   if (state.tab !== 'rosterunmatched' || !d) return;
   state._r34Unm = d.unmatched.length;
   const people = d.people || [];
-  const opts = function(dept){ const own = people.filter(function(p){ return !dept || p.department.toLowerCase() === String(dept).toLowerCase(); }), other = people.filter(function(p){ return own.indexOf(p) < 0; });
-    return '<option value="">Pick a person…</option>'+own.map(function(p){ return '<option value="'+esc(p.email)+'">'+esc(p.name)+' · '+esc(p.department)+'</option>'; }).join('')+(other.length ? '<optgroup label="Other departments">'+other.map(function(p){ return '<option value="'+esc(p.email)+'">'+esc(p.name)+' · '+esc(p.department)+'</option>'; }).join('')+'</optgroup>' : ''); };
+  state._r34People = people;
   let html = v3Card(v3Title('fa-user-tag','To link', v3Chip(String(d.unmatched.length), d.unmatched.length?'warn':'ok'))+(d.unmatched.length ? d.unmatched.map(function(u){
-    return '<div class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-3 space-y-2 min-w-0 r34-unm" data-id="'+esc(u.id)+'"><div class="min-w-0"><p class="text-sm text-slate-100 font-semibold truncate">“'+esc(u.rawName)+'”</p>'+
+    return '<div class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-3 space-y-2 min-w-0 r34-unm" data-id="'+esc(u.id)+'" data-dept="'+esc(u.department||'')+'"><div class="min-w-0"><p class="text-sm text-slate-100 font-semibold break-words">“'+esc(u.rawName)+'”</p>'+
       '<p class="text-[11px] text-slate-400">'+esc(u.department||'no department')+' · '+esc(u.label)+' · '+u.shifts+' entries</p><p class="text-[11px] text-amber-200">'+esc(u.reason)+'</p></div>'+
       (u.suggestions.length ? '<div class="flex flex-wrap gap-1">'+u.suggestions.map(function(s){ return '<button type="button" class="r34-sug rounded-lg px-2 py-1 text-[11px] border border-teal-500/40 text-teal-100" data-id="'+esc(u.id)+'" data-e="'+esc(s.email)+'" title="'+esc(s.why)+'">'+esc(s.name)+' <span class="text-slate-400">· '+esc(s.why)+'</span></button>'; }).join('')+'</div>' : '')+
-      '<div class="flex gap-2"><select class="ui-input flex-1 min-w-0 r34-pick" data-id="'+esc(u.id)+'">'+opts(u.department)+'</select><button type="button" class="r34-link btn-primary rounded-lg px-3 text-xs text-white" data-id="'+esc(u.id)+'">Link</button></div>'+
+      '<label class="text-[10px] text-slate-400" for="r34-q-'+esc(u.id)+'">Link to a staff account — saved as an alias for the next upload</label>'+
+      '<input id="r34-q-'+esc(u.id)+'" class="ui-input w-full r34-q" data-id="'+esc(u.id)+'" placeholder="Search staff name" autocomplete="off" enterkeyhint="search"/>'+
+      '<div class="r34-hits space-y-1" data-id="'+esc(u.id)+'"></div>'+
       '<button type="button" class="r34-ign text-[11px] text-slate-400" data-id="'+esc(u.id)+'">Not staff / ignore</button></div>'; }).join('') : v3Empty('Every roster name is linked.')), 'r34-unm-card');
   html += v3Card(v3Title('fa-link','Saved links', v3Chip(String((d.links||[]).length),'mute'))+((d.links||[]).length ? d.links.map(function(m){
     return '<div class="v3-row py-1.5 border-b border-slate-700/40 last:border-0 text-xs min-w-0"><div class="min-w-0"><p class="text-slate-100 truncate">“'+esc(m.rosterName)+'” → '+esc(m.userEmail)+'</p><p class="text-[10px] text-slate-500 truncate">'+esc(m.department||'')+' · by '+esc(String(m.createdBy).split('@')[0])+' '+esc(v3Ts(m.createdAt))+'</p></div><button type="button" class="r34-unl text-[11px] text-rose-200 shrink-0" data-id="'+esc(m.id)+'">Unlink</button></div>'; }).join('') : v3Empty('No saved links yet.')), 'r34-links');
@@ -3838,8 +3933,22 @@ async function r34RenderUnmatched(){
     const r = await v3Call('linkRosterName', { id: id, linkEmail: email }, null);
     if (r) { toast('Linked “'+r.rosterName+'” → '+r.userName+(r.shiftsAdded ? ' · '+r.shiftsAdded+' entries added' : ''), 'ok'); cacheInvalidate(['r34my']); r34RenderUnmatched(); }
   };
+  const paintHits = function(input){
+    const id = input.dataset.id, box = document.querySelector('.r34-hits[data-id="'+id+'"]'); if (!box) return;
+    const q = String(input.value||'').trim().toLowerCase();
+    const card = input.closest('.r34-unm');
+    const dept = card ? String(card.dataset.dept||'').toLowerCase() : '';
+    let list = people.filter(function(p){ if (!q) return !dept || String(p.department||'').toLowerCase() === dept; return (p.name+' '+p.department+' '+p.email).toLowerCase().indexOf(q) >= 0; });
+    list.sort(function(a, b){ const ad = String(a.department||'').toLowerCase() === dept ? 0 : 1, bd = String(b.department||'').toLowerCase() === dept ? 0 : 1; return ad - bd || a.name.localeCompare(b.name); });
+    list = list.slice(0, 8);
+    box.innerHTML = list.length ? list.map(function(p){ return '<button type="button" class="r34-hit w-full text-left rounded-lg px-2 py-2.5 text-xs border border-slate-700 text-slate-100 min-h-[44px]" data-id="'+esc(id)+'" data-e="'+esc(p.email)+'">'+esc(p.name)+' <span class="text-slate-400">· '+esc(p.department)+'</span></button>'; }).join('') : (q ? '<p class="text-[11px] text-slate-500">No staff match “'+esc(q)+'”.</p>' : '<p class="text-[11px] text-slate-500">No staff in this department.</p>');
+    $$('.r34-hit', box).forEach(function(b){ b.onclick = function(){ link(b.dataset.id, b.dataset.e); }; });
+  };
+  $$('.r34-q').forEach(function(input){
+    input.onfocus = function(){ paintHits(input); };
+    input.oninput = function(){ paintHits(input); };
+  });
   $$('.r34-sug').forEach(function(b){ b.onclick = function(){ link(b.dataset.id, b.dataset.e); }; });
-  $$('.r34-link').forEach(function(b){ b.onclick = function(){ const s = document.querySelector('.r34-pick[data-id="'+b.dataset.id+'"]'); link(b.dataset.id, s && s.value); }; });
   $$('.r34-ign').forEach(function(b){ b.onclick = async function(){ if (!confirm('Ignore this name? Its entries are not added to anyone.')) return; if (await v3Call('ignoreRosterName', { id: b.dataset.id }, 'Ignored')) r34RenderUnmatched(); }; });
   $$('.r34-unl').forEach(function(b){ b.onclick = async function(){ if (!confirm('Remove this saved link? Future uploads will list the name again. Shifts already added stay.')) return; if (await v3Call('unlinkRosterName', { id: b.dataset.id }, 'Link removed')) r34RenderUnmatched(); }; });
 }
@@ -4236,7 +4345,7 @@ function v35Navigate(tab){
   if (v3IsSuper() && A31_SUPER_NO_TABS[tab]) { toast(A31_SUPER_TOAST,'error'); tab = 'home'; }
   if (tab === 'adminlog' && !a31CanArea(state.logArea || 'admin')) { const a = V35_LOG_AREAS.find(a31CanArea); if (a) state.logArea = a; }
   if (!canPrivilegedTab(tab)) { toast('That area is not part of your role','error'); tab = 'home'; }
-  if (tab === 'schedule' && (!featureOn('feature_my_schedule') || !r36SchedAllowed())) { toast('My Schedule is off for now.','error'); tab = 'more'; }
+  if (tab === 'schedule' && !featureOn('feature_my_schedule')) { toast('My Schedule is off for now.','error'); tab = 'more'; }
   if (state._v3Timer) { clearInterval(state._v3Timer); state._v3Timer = null; }
   if (state._homeRemTimer) { clearInterval(state._homeRemTimer); state._homeRemTimer = null; }
   V35.tok++; // stale renders compare their token and never paint over the next page
@@ -4431,7 +4540,7 @@ function v35BindSummaries(pfx){
     toast('Summaries checked','ok');
   };
 }
-const V35_FLAGS = [['feature_my_schedule','My Schedule','Schedule tab, rosters, own leave in Schedule'],['feature_schedule_leaders','Schedule: leaders only','With My Schedule on, only HOD / asst HOD / admin see it'],['feature_live_roster','Live roster','External roster sheet (read-only)'],['feature_leave_escalation','Leave escalation','HOD → managers by email']];
+const V35_FLAGS = [['feature_my_schedule','My Schedule','Schedule tab, rosters, own leave in Schedule'],['feature_schedule_leaders','Roster notices: leaders only','Staff still see their roster on Home and Schedule. Change notices and Saturday reminders go to HOD / admin only.'],['schedule_link_required','Schedule needs an employee code','Off by default. Turn on only if staff without a linked employee code should see “Schedule is locked”.'],['feature_live_roster','Live roster','External roster sheet (read-only)'],['feature_leave_escalation','Leave escalation','HOD → managers by email']];
 async function v35RenderSystem(){
   const tk = V35.tok, sup = v3IsSuper(), s = state.appSettings || {};
   const prov = s.mail_provider === 'brevo' ? 'brevo' : 'mailapp';

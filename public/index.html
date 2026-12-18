@@ -2738,7 +2738,8 @@ async function refreshFeatureFlags(){
         feature_live_roster: !!f.feature_live_roster,
         feature_leave_escalation: !!f.feature_leave_escalation,
         feature_my_schedule: !!f.feature_my_schedule,
-    feature_schedule_leaders: !!f.feature_schedule_leaders
+    feature_schedule_leaders: !!f.feature_schedule_leaders,
+        schedule_link_required: !!f.schedule_link_required
       };
       state.appSettings = r.data.settings || {};
       state._flagsKnown = true; // 3.5.0
@@ -3869,6 +3870,7 @@ function sheetRowsToShifts(aoa, defaultDept){
       const row = aoa[r]||[];
       const name = String(row[map.name]||'').trim();
       if (!name) continue;
+      if (typeof r34ExampleName === 'function' && r34ExampleName(name)) continue;
       let dayOff = false;
       if (map.dayOff!==undefined){
         const v = String(row[map.dayOff]||'').trim();
@@ -3919,7 +3921,7 @@ function sheetRowsToShifts(aoa, defaultDept){
         const cand=String(row[c]||'').trim();
         if (cand && !/^(start|end)$/i.test(cand) && !/^\d{1,2}:\d{2}/.test(cand)){ name=cand; nameCol=c; break; }
       }
-      if (!name) continue;
+      if (!name || (typeof r34ExampleName === 'function' && r34ExampleName(name))) continue;
       for (let c=nameCol+1;c<row.length;c++){
         const cell=String(row[c]||'').trim();
         if (!cell) continue;

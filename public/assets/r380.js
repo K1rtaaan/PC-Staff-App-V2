@@ -132,6 +132,49 @@ function r38PrintManifest(d, st){
   w.document.close();
 }
 /* ---------- shift lines: one time, or both halves of a split ("06:30–10:30 & 17:00–21:00") ---------- */
+function r38Mins(t){
+  const m = String(t || '').match(/(\d{1,2}):(\d{2})/);
+  return m ? (+m[1]) * 60 + (+m[2]) : null;
+}
+/** Fiji wall-clock HH:mm → now | break | later | finished | ''. */
+function r38LiveStatus(x, hhmm){
+  if (!x || x.off) return '';
+  const segs = [];
+  [[x.start, x.end], [x.start2, x.end2], [x.start3, x.end3]].forEach(function(p){
+    const a = r38Mins(p[0]), b = r38Mins(p[1]);
+    if (a == null && b == null) return;
+    segs.push([a, b]);
+  });
+  const now = r38Mins(hhmm);
+  if (!segs.length || now == null) return '';
+  const inside = function(a, b){
+    if (a == null) return false;
+    if (b == null) return now >= a;
+    if (b === a) return false;
+    if (b > a) return now >= a && now < b;
+    return now >= a || now < b;
+  };
+  for (let i = 0; i < segs.length; i++) if (inside(segs[i][0], segs[i][1])) return 'now';
+  for (let i = 0; i < segs.length - 1; i++) {
+    const end = segs[i][1], next = segs[i + 1][0];
+    if (end != null && next != null && end <= next && now >= end && now < next) return 'break';
+  }
+  const first = segs[0][0], last = segs[segs.length - 1][1];
+  if (first != null && now < first) return 'later';
+  if (last != null && now >= last) return 'finished';
+  return 'break';
+}
+function r38LivePill(status){
+  const map = {
+    now: ['On now', 'bg-emerald-500/20 text-emerald-100 border-emerald-400/50'],
+    break: ['On break', 'bg-amber-500/15 text-amber-100 border-amber-400/50'],
+    later: ['Later', 'bg-sky-500/15 text-sky-100 border-sky-400/40'],
+    finished: ['Finished', 'bg-slate-800/80 text-slate-400 border-slate-600']
+  };
+  const m = map[status];
+  if (!m) return '';
+  return '<span class="r38-live shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none '+m[1]+'">'+m[0]+'</span>';
+}
 function r38When(x){
   if (!x) return '';
   if (x.off) return x.note || x.text || 'Off';
@@ -140,16 +183,19 @@ function r38When(x){
   [[x.start, x.end], [x.start2, x.end2], [x.start3, x.end3]].forEach(function(p){ if (p[0] || p[1]) segs.push((p[0] || '') + (p[1] ? '–' + p[1] : '')); });
   return segs.join(' & ');
 }
-function r38ShiftLine(x){
+function r38ShiftLine(x, hhmm){
   const when = r38When(x);
   const split = !x.off && (!!x.split || /&/.test(when));
-  return '<div class="flex items-start justify-between gap-2 py-1 border-b border-slate-800/40 last:border-0 min-w-0 r38-person'+(split?' r38-split':'')+'">'+
-    '<span class="text-[12px] leading-snug min-w-0 truncate '+(x.off?'text-slate-500':'text-slate-100')+'">'+esc(x.name)+'</span>'+
-    '<span class="r38-when text-[11px] leading-snug text-right max-w-[64%] break-words '+(x.off?'text-slate-500':'text-teal-200')+'">'+esc(when)+'</span></div>';
+  const live = x.off ? '' : (hhmm ? r38LiveStatus(x, hhmm) : (x.live || ''));
+  return '<div class="flex items-start justify-between gap-2 py-1.5 border-b border-slate-800/40 last:border-0 min-w-0 r38-person'+(split?' r38-split':'')+'" data-live="'+(live||'')+'">'+
+    '<span class="text-[12px] leading-snug min-w-0 break-words '+(x.off?'text-slate-500':'text-slate-100')+'">'+esc(x.name)+'</span>'+
+    '<span class="flex flex-col items-end gap-0.5 max-w-[68%] min-w-0">'+
+      r38LivePill(live)+
+      '<span class="r38-when text-[11px] leading-snug text-right break-words '+(x.off?'text-slate-500':'text-teal-200')+'">'+esc(when)+'</span></span></div>';
 }
-function r38ShiftLines(list){
+function r38ShiftLines(list, hhmm){
   if (!list || !list.length) return '<p class="text-[11px] text-slate-500">No roster for this day.</p>';
-  return list.map(r38ShiftLine).join('');
+  return list.map(function(x){ return r38ShiftLine(x, hhmm); }).join('');
 }
 function r38TeamCard(d){
   const today = (d.shifts && d.shifts.today) || [], tom = (d.shifts && d.shifts.tomorrow) || [];
@@ -157,8 +203,9 @@ function r38TeamCard(d){
   const onM = tom.filter(function(x){ return !x.off; });
   const splitN = on.filter(function(x){ return x.split || /&/.test(x.text || ''); }).length;
   return v3Title('fa-people-group','My team for today', '<span class="text-[11px] text-slate-400">'+esc(d.department||'')+'</span>')+
+    (d.rosterNote && !today.length && !tom.length ? '<p class="text-[11px] text-amber-200" id="r38-roster-note">'+esc(d.rosterNote)+'</p>' : '')+
     '<p class="text-[11px] text-slate-400" id="r38-team-count">'+on.length+' on shift'+(splitN ? ' · '+splitN+' split' : '')+'</p>'+
-    '<div id="r38-team-on">'+r38ShiftLines(on)+'</div>'+
+    '<div id="r38-team-on">'+r38ShiftLines(on, d.fijiNow)+'</div>'+
     (off.length ? '<details class="rounded-xl border border-slate-700/60 bg-slate-900/40 p-2 min-w-0" id="r38-team-off"><summary class="text-[11px] text-slate-400 cursor-pointer">'+off.length+' off today</summary><div class="pt-1">'+r38ShiftLines(off)+'</div></details>' : '')+
     (onM.length ? '<details class="rounded-xl border border-slate-700/60 bg-slate-900/40 p-2 min-w-0" id="r38-team-tom"><summary class="text-[11px] text-slate-400 cursor-pointer">Tomorrow · '+onM.length+' on shift</summary><div class="pt-1">'+r38ShiftLines(onM)+'</div></details>' : '');
 }
@@ -176,15 +223,16 @@ async function r38LoadDash(dept){
   const d = r.data; state._r38Dept = d.department;
   const depts = (typeof pcrDepartments === 'function' ? pcrDepartments() : (JSON.parse(r38Ls('pcr_depts_340') || '[]'))) || [];
   const pick = admin ? '<select id="r38-dp" class="rounded-lg bg-slate-900/60 border border-slate-700 px-2 py-1 text-xs text-slate-100 max-w-[45%]">'+depts.map(function(x){ return '<option'+(x===d.department?' selected':'')+'>'+esc(x)+'</option>'; }).join('')+(depts.indexOf(d.department)<0?'<option selected>'+esc(d.department)+'</option>':'')+'</select>' : '<span class="text-[11px] text-slate-400">'+esc(d.department)+'</span>';
-  const sh = function(list){ return r38ShiftLines(list); };
+  const sh = function(list, hhmm){ return r38ShiftLines(list, hhmm); };
   const mv = function(list){ return list.length ? list.map(function(x){ return '<p class="text-[11px] text-slate-200">'+esc(x.name)+' · '+esc(x.boat)+' · '+esc(x.route)+' <span class="text-slate-500">'+esc(x.status)+'</span></p>'; }).join('') : '<p class="text-[11px] text-slate-500">None</p>'; };
   const box = function(id, title, n, inner){ return '<details class="rounded-xl border border-slate-700/60 bg-slate-900/40 p-2 min-w-0" id="'+id+'"><summary class="text-xs text-slate-100 cursor-pointer">'+title+(n!==''?' <span class="text-teal-300">'+n+'</span>':'')+'</summary><div class="pt-1 space-y-0.5">'+inner+'</div></details>'; };
   const onT = d.shifts.today.filter(function(x){ return !x.off; }).length, onM = d.shifts.tomorrow.filter(function(x){ return !x.off; }).length;
   el.innerHTML = v3Title('fa-people-group','My team for today', pick) +
+    (d.rosterNote && !d.shifts.today.length && !d.shifts.tomorrow.length ? '<p class="text-[11px] text-amber-200" id="r38-roster-note">'+esc(d.rosterNote)+'</p>' : '') +
     '<div class="grid grid-cols-3 gap-2 text-center"><div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-slate-100 font-semibold">'+onT+'</p><p class="text-[10px] text-slate-400">on shift today</p></div>'+
     '<div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-amber-200 font-semibold">'+d.dinner.notOrdered.length+'</p><p class="text-[10px] text-slate-400">no dinner yet</p></div>'+
     '<div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-sky-200 font-semibold">'+(d.approvals.leave + d.approvals.resortBoat)+'</p><p class="text-[10px] text-slate-400">to approve</p></div></div>'+
-    box('r38-d-st','On shift today', onT, sh(d.shifts.today)) + box('r38-d-sm','On shift tomorrow', onM, sh(d.shifts.tomorrow)) +
+    box('r38-d-st','On shift today', onT, sh(d.shifts.today, d.fijiNow)) + box('r38-d-sm','On shift tomorrow', onM, sh(d.shifts.tomorrow)) +
     box('r38-d-din','Tomorrow’s dinner ('+esc(d.dinner.date)+')', d.dinner.ordered.length+'/'+d.teamSize, '<p class="text-[11px] text-amber-200">Not ordered: '+(d.dinner.notOrdered.map(function(x){ return esc(x.name); }).join(', ')||'—')+'</p><p class="text-[11px] text-slate-300">Ordered: '+(d.dinner.ordered.map(function(x){ return esc(x.name)+' ('+esc(x.dish)+')'; }).join(', ')||'—')+'</p>') +
     box('r38-d-lv','Pending leave', d.leave.length, (d.leave.length ? d.leave.map(function(l){ return '<p class="text-[11px] text-slate-200">'+esc(l.name)+' · '+esc(l.from)+(l.to!==l.from?' → '+esc(l.to):'')+' <span class="text-slate-500">'+(l.status==='pending_hod'?'waiting for HOD':'waiting for manager')+'</span></p>'; }).join('') : '<p class="text-[11px] text-slate-500">None</p>') + (d.approvals.resortBoat ? '<p class="text-[11px] text-sky-200">Resort boat requests waiting for you: '+d.approvals.resortBoat+'</p>' : '') + '<button type="button" onclick="navigate(\'approvals\')" class="text-[11px] text-teal-300 mt-1">Open Approvals →</button>') +
     box('r38-d-bt','Boat movements', d.moves.today.length + d.moves.tomorrow.length, '<p class="text-[10px] uppercase text-slate-500">Today</p>'+mv(d.moves.today)+'<p class="text-[10px] uppercase text-slate-500 mt-1">Tomorrow</p>'+mv(d.moves.tomorrow));

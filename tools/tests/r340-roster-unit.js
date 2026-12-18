@@ -499,6 +499,7 @@ check('day off → not blocked', run('s34MealBlock', s34ana, 'dinner', '2026-10-
 check('unlinked staff never blocked', run('s34MealBlock', Object.assign({}, s34ana, { employeeCode: '' }), 'dinner', '2026-10-03') === null);
 settings.meal_roster_block = 'false';
 check('setting off → not blocked', run('s34MealBlock', s34ana, 'dinner', '2026-10-03') === null);
+ctx.r34UserDays = r34UserDaysReal;
 settings.meal_roster_block = 'true';
 const s34sp = api('requestSpecialMeal', { sessionToken: T.ana, meal: 'dinner', serviceDate: '2026-10-03', reason: 'Staying on the island' });
 check('special meal request → HOD notified', s34sp.success && store.Notifications.some(n => n.userEmail === 'hod@x.com' && /Special meal/.test(n.title)), JSON.stringify(s34sp));
@@ -624,6 +625,108 @@ check('grid cell with & stores both segments', gridUp.success && (store['Roster 
 const beforeSplit = store.Notifications.length;
 let again = upload(T.khod, 'weekly', splitWeek, 'Kitchen', splitRows.slice(0, splitDays.length * 2));
 check('re-upload of the same split does not notify', again.success && store.Notifications.length === beforeSplit, 'notices ' + (store.Notifications.length - beforeSplit));
+
+// ---- 3.8.3: coerced sheet dates still resolve to Fiji today; unmatched names stay on the team list ----
+(function () {
+  at('2026-12-18T09:00:00Z'); // Fiji wall clock, Friday 18 Dec 2026
+  T.ana = login('ana@x.com', 'pw-Ana'); T.hod = login('hod@x.com', 'pw-Praneel');
+  check('r34DayKey strips apostrophe and time', R("r34DayKey(\"'2026-12-18\")") === '2026-12-18' && R("r34DayKey('2026-12-18 00:00:00')") === '2026-12-18');
+  check('r34PeriodKey weekly datetime is that Monday', R("r34PeriodKey('weekly','2026-12-14 00:00:00')") === '2026-12-14' && R("r34PeriodKey('weekly','2026-12-16')") === '2026-12-14');
+  check('r34PeriodKey monthly date-only stays the month', R("r34PeriodKey('monthly','2026-12-01')") === '2026-12' && R("r34PeriodKey('monthly','2026-12')") === '2026-12');
+  check('sheet date and periodKey stay calendar days', R("sheetCellToValue(new Date('2026-12-18T00:00:00Z'), 'date')") === '2026-12-18' && R("sheetCellToValue(new Date('2026-12-14T00:00:00Z'), 'periodKey')") === '2026-12-14');
+  store['Roster Uploads'] = store['Roster Uploads'] || [];
+  store['Roster Uploads'].push({ id: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', department: 'Housekeeping', status: 'active', uploadedBy: 'hod@x.com', fileName: 'ROSTER W.E. 20 DEC 2026.xlsx' });
+  store['Roster Shifts'] = store['Roster Shifts'] || [];
+  store['Roster Shifts'].push(
+    { id: 'sh383', uploadId: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', userEmail: 'ana@x.com', userName: 'Ana Tuilagi', department: 'Housekeeping', rosterDept: 'Housekeeping', date: "'2026-12-18", start: '07:00', end: '15:00', dayOff: false, code: '', leaveType: '', roleLabel: '' },
+    { id: 'sh383b', uploadId: 'up383', kind: 'weekly', periodKey: "'2026-12-14", userEmail: 'jone@x.com', userName: 'Jone Rabuka', department: 'Housekeeping', rosterDept: 'Housekeeping', date: '2026-12-18 00:00:00', start: '14:00', end: '22:00', dayOff: false }
+  );
+  store['Roster Unmatched'] = store['Roster Unmatched'] || [];
+  store['Roster Unmatched'].push({ id: 'un383', uploadId: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', rawName: 'New Person', department: 'Housekeeping', status: 'open', shiftsJson: JSON.stringify([{ date: "'2026-12-18", start: '08:00', end: '16:00' }]) });
+  cache = {};
+  const my = api('getMyRoster', { sessionToken: T.ana });
+  check('3.8.3 coerced periodKey + apostrophe date still shows today', my.success && my.data && my.data.today && my.data.today.status === 'work' && my.data.today.source === 'weekly' && /7:00/.test(my.data.today.text || ''), JSON.stringify(my.data && my.data.today));
+  const hd = api('getHodDashboard', { sessionToken: T.hod });
+  const names = (hd.data && hd.data.shifts && hd.data.shifts.today || []).map(x => x.name);
+  check('3.8.3 HOD dashboard includes coerced dates and unmatched names', hd.success && names.some(n => /Ana/.test(n)) && names.some(n => /Jone/.test(n)) && names.some(n => /New Person/.test(n)), JSON.stringify(names));
+  check('3.8.3 team note stays quiet when today has rows', hd.success && !hd.data.rosterNote);
+})();
+
+// ---- 3.9.0: example rows, schedule lock default, confirm preview, copy last week, live status ----
+(function () {
+  at('2026-10-13T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami');
+  const liveTeam = api('getTeamToday', { sessionToken: T.sami });
+  const liveSami = liveTeam.success && liveTeam.data.shifts.today.find(x => /Sami/.test(x.name));
+  check('09:00 Fiji tags the morning half On now', liveSami && liveSami.live === 'now' && liveTeam.data.fijiNow === '09:00', JSON.stringify(liveSami && { live: liveSami.live, now: liveTeam.data.fijiNow }));
+  at('2026-10-13T12:00:00Z');
+  T.sami = login('sami@x.com', 'pw-Sami');
+  const brk = api('getTeamToday', { sessionToken: T.sami });
+  const brkSami = brk.success && brk.data.shifts.today.find(x => /Sami/.test(x.name));
+  check('12:00 Fiji tags a split On break', brkSami && brkSami.live === 'break', JSON.stringify(brkSami && brkSami.live));
+  at('2026-10-13T05:00:00Z');
+  const later = api('getTeamToday', { sessionToken: T.sami });
+  check('05:00 Fiji tags the shift Later', later.success && later.data.shifts.today.find(x => /Sami/.test(x.name) && x.live === 'later'));
+  at('2026-10-13T22:00:00Z');
+  const done = api('getTeamToday', { sessionToken: T.sami });
+  check('22:00 Fiji tags the shift Finished', done.success && done.data.shifts.today.find(x => /Sami/.test(x.name) && x.live === 'finished'));
+
+  at('2026-11-16T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky');
+  const exUp = upload(T.khod, 'weekly', '2026-11-16', 'Kitchen', [
+    { rawName: 'Example Staff (delete row)', department: 'Kitchen', date: '2026-11-16', start: '07:00', end: '15:00' },
+    { rawName: 'Example Staff split (delete row)', department: 'Kitchen', date: '2026-11-16', start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' },
+    { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-16', start: '08:00', end: '16:00' }
+  ]);
+  const skippedWhy = [].concat(...(exUp.chunks || []).map(c => (c.data && c.data.skipped) || [])).map(s => s.why).join(' ');
+  check('upload skips example rows and keeps the real name', exUp.success && exUp.data.people === 1 && /example row/.test(skippedWhy), JSON.stringify({ people: exUp.data && exUp.data.people, why: skippedWhy, err: exUp.error }));
+  check('example names are not stored', !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-16' && /Example Staff/.test(s.rawName || s.userName || '')));
+
+  const prev = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: '2026-11-23', department: 'Kitchen', shifts: JSON.stringify([
+    { rawName: 'Example Staff (delete row)', department: 'Kitchen', date: '2026-11-23', start: '07:00', end: '15:00' },
+    { rawName: 'Nope Person', department: 'Kitchen', date: '2026-11-23', start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' },
+    { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-23', start: '08:00', end: '16:00' }
+  ]) });
+  check('preview counts staff, one split, one unmatched, and skips the example', prev.success && prev.data.staff === 2 && prev.data.split === 1 && prev.data.unmatchedCount === 1 && prev.data.examplesSkipped === 1 && prev.data.unmatched[0].rawName === 'Nope Person' && !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-23'), JSON.stringify(prev.data || prev));
+
+  const copySrc = '2026-11-30';
+  const copyRows = [0, 1].map(i => ({ rawName: 'Sami Lal', department: 'Kitchen', date: run('r34Add', copySrc, i), start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' }));
+  const copyUp = upload(T.khod, 'weekly', copySrc, 'Kitchen', copyRows);
+  const copied = api('previewCopyLastWeek', { sessionToken: T.khod, periodKey: '2026-12-07', department: 'Kitchen' });
+  const copiedSami = copied.success && copied.data.rows.filter(r => r.rawName === 'Sami Lal');
+  check('copy last week shifts dates +7 and keeps both segments', copyUp.success && copied.success && copiedSami.length === 2 && copiedSami[0].date === '2026-12-07' && copiedSami[0].start2 === '17:00' && copiedSami[0].end2 === '21:00' && copied.data.split === 1, JSON.stringify(copied.data && { n: copiedSami && copiedSami.length, d: copiedSami && copiedSami[0], split: copied.data.split, err: copied.error }));
+  check('copy preview does not write the new week', !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-12-07'));
+
+  const anaU = store.Users.find(u => u.email === 'ana@x.com');
+  const prevCode = anaU.employeeCode;
+  anaU.employeeCode = '';
+  delete settings.schedule_link_required;
+  delete settings.schedule_link_relaxed_390;
+  delete cache.pcr_s34_schema_2;
+  at('2026-10-02T09:00:00Z');
+  T.ana = login('ana@x.com', 'pw-Ana');
+  const unlocked = api('getMyRoster', { sessionToken: T.ana });
+  check('no schedule_link_required setting does not lock the roster', unlocked.success && !unlocked.data.locked, JSON.stringify(unlocked.data && unlocked.data.locked));
+  settings.schedule_link_required = 'true';
+  delete settings.schedule_link_relaxed_390;
+  delete cache.pcr_s34_schema_2;
+  const still = api('getMyRoster', { sessionToken: T.ana });
+  check('schedule_link_required true still locks', still.success && still.data.locked === true, JSON.stringify(still.data && still.data.locked));
+  const origSheet = ctx.sheetToObjects;
+  ctx.sheetToObjects = (n) => n === 'App Settings' ? [{ key: 'schedule_link_required', value: 'true', updatedBy: 'system 3.4.0' }] : origSheet(n);
+  settings.schedule_link_required = 'true';
+  delete settings.schedule_link_relaxed_390;
+  run('s34RelaxLinkDefault');
+  check('automatic 3.4.0 lock is turned off once', settings.schedule_link_required === 'false' && settings.schedule_link_relaxed_390 === '1', JSON.stringify(settings.schedule_link_required));
+  ctx.sheetToObjects = (n) => n === 'App Settings' ? [{ key: 'schedule_link_required', value: 'true', updatedBy: 'pranav@resort.com' }] : origSheet(n);
+  settings.schedule_link_required = 'true';
+  settings.schedule_link_relaxed_390 = '';
+  run('s34RelaxLinkDefault');
+  check('a lock turned on by a person stays on', settings.schedule_link_required === 'true');
+  ctx.sheetToObjects = origSheet;
+  anaU.employeeCode = prevCode;
+  settings.schedule_link_required = 'false';
+})();
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
