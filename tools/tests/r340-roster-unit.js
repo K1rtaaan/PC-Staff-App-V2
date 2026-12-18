@@ -491,6 +491,7 @@ check('approved app leave (annual) → off island', s34isl(null, 'Annual leave')
 check('RELEASED → off island', s34isl({ code: 'RELEASED' }) === 'off');
 settings.meal_roster_block = 'true';
 const s34ana = ctx.findUserByEmail('ana@x.com');
+const r34UserDaysReal = ctx.r34UserDays;
 ctx.r34UserDays = (em) => em === 'ana@x.com' ? { '2026-10-03': { date: '2026-10-03', leaveType: 'Annual leave', code: 'AL' }, '2026-10-04': { date: '2026-10-04', dayOff: true, leaveType: 'Day off', code: 'OFF' } } : {};
 let s34mb = run('s34MealBlock', s34ana, 'dinner', '2026-10-03');
 check('rostered on annual leave → order blocked with the date', s34mb && s34mb.rosteredOff && /rostered off on Sat 3 Oct/.test(s34mb.error), JSON.stringify(s34mb));
@@ -498,6 +499,7 @@ check('day off → not blocked', run('s34MealBlock', s34ana, 'dinner', '2026-10-
 check('unlinked staff never blocked', run('s34MealBlock', Object.assign({}, s34ana, { employeeCode: '' }), 'dinner', '2026-10-03') === null);
 settings.meal_roster_block = 'false';
 check('setting off → not blocked', run('s34MealBlock', s34ana, 'dinner', '2026-10-03') === null);
+ctx.r34UserDays = r34UserDaysReal;
 settings.meal_roster_block = 'true';
 const s34sp = api('requestSpecialMeal', { sessionToken: T.ana, meal: 'dinner', serviceDate: '2026-10-03', reason: 'Staying on the island' });
 check('special meal request → HOD notified', s34sp.success && store.Notifications.some(n => n.userEmail === 'hod@x.com' && /Special meal/.test(n.title)), JSON.stringify(s34sp));
@@ -572,6 +574,32 @@ settings.schedule_link_required = 'false';
   const ad = api('getHodDashboard', { sessionToken: T.admin, department: ana.department });
   check('3.8.0 admin picks a department; team boat move shows', ad.success && ad.data.department === ana.department && ad.data.moves.today.some(m => m.name && /Village/.test(m.boat)), JSON.stringify(ad.data && ad.data.moves));
   check('3.8.0 staff refused dashboard', api('getHodDashboard', { sessionToken: T.ana }).success === false);
+})();
+
+// ---- 3.8.3: coerced sheet dates still resolve to Fiji today; unmatched names stay on the team list ----
+(function () {
+  at('2026-12-18T09:00:00Z'); // Fiji wall clock, Friday 18 Dec 2026
+  T.ana = login('ana@x.com', 'pw-Ana'); T.hod = login('hod@x.com', 'pw-Praneel');
+  check('r34DayKey strips apostrophe and time', R("r34DayKey(\"'2026-12-18\")") === '2026-12-18' && R("r34DayKey('2026-12-18 00:00:00')") === '2026-12-18');
+  check('r34PeriodKey weekly datetime is that Monday', R("r34PeriodKey('weekly','2026-12-14 00:00:00')") === '2026-12-14' && R("r34PeriodKey('weekly','2026-12-16')") === '2026-12-14');
+  check('r34PeriodKey monthly date-only stays the month', R("r34PeriodKey('monthly','2026-12-01')") === '2026-12' && R("r34PeriodKey('monthly','2026-12')") === '2026-12');
+  check('sheet date and periodKey stay calendar days', R("sheetCellToValue(new Date('2026-12-18T00:00:00Z'), 'date')") === '2026-12-18' && R("sheetCellToValue(new Date('2026-12-14T00:00:00Z'), 'periodKey')") === '2026-12-14');
+  store['Roster Uploads'] = store['Roster Uploads'] || [];
+  store['Roster Uploads'].push({ id: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', department: 'Housekeeping', status: 'active', uploadedBy: 'hod@x.com', fileName: 'ROSTER W.E. 20 DEC 2026.xlsx' });
+  store['Roster Shifts'] = store['Roster Shifts'] || [];
+  store['Roster Shifts'].push(
+    { id: 'sh383', uploadId: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', userEmail: 'ana@x.com', userName: 'Ana Tuilagi', department: 'Housekeeping', rosterDept: 'Housekeeping', date: "'2026-12-18", start: '07:00', end: '15:00', dayOff: false, code: '', leaveType: '', roleLabel: '' },
+    { id: 'sh383b', uploadId: 'up383', kind: 'weekly', periodKey: "'2026-12-14", userEmail: 'jone@x.com', userName: 'Jone Rabuka', department: 'Housekeeping', rosterDept: 'Housekeeping', date: '2026-12-18 00:00:00', start: '14:00', end: '22:00', dayOff: false }
+  );
+  store['Roster Unmatched'] = store['Roster Unmatched'] || [];
+  store['Roster Unmatched'].push({ id: 'un383', uploadId: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', rawName: 'New Person', department: 'Housekeeping', status: 'open', shiftsJson: JSON.stringify([{ date: "'2026-12-18", start: '08:00', end: '16:00' }]) });
+  cache = {};
+  const my = api('getMyRoster', { sessionToken: T.ana });
+  check('3.8.3 coerced periodKey + apostrophe date still shows today', my.success && my.data && my.data.today && my.data.today.status === 'work' && my.data.today.source === 'weekly' && /7:00/.test(my.data.today.text || ''), JSON.stringify(my.data && my.data.today));
+  const hd = api('getHodDashboard', { sessionToken: T.hod });
+  const names = (hd.data && hd.data.shifts && hd.data.shifts.today || []).map(x => x.name);
+  check('3.8.3 HOD dashboard includes coerced dates and unmatched names', hd.success && names.some(n => /Ana/.test(n)) && names.some(n => /Jone/.test(n)) && names.some(n => /New Person/.test(n)), JSON.stringify(names));
+  check('3.8.3 team note stays quiet when today has rows', hd.success && !hd.data.rosterNote);
 })();
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');

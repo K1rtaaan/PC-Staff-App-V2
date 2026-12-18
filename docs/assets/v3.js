@@ -906,7 +906,9 @@ function v3OrdersGrid(){
    Hidden (plain Bula card) for superadmin, the demo and when Schedule is off; a locked account gets the "open Schedule to link" line. */
 function v352RosterBlock(){
   if (state.demo || !r34On() || v3IsSuper()) return '';
-  const d = cachePeek('r34my');
+  const today = (typeof fijiDateString === 'function') ? fijiDateString() : '';
+  let d = cachePeek('r34my');
+  if (d && today && d.today && d.today.date && d.today.date !== today) d = null; // cached "today" is a previous Fiji day
   if (!d) { v351LoadRoster(); return ''; }
   const open = ' role="button" tabindex="0" onclick="navigate(\'schedule\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();navigate(\'schedule\');}"';
   const cls = ' class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-3 space-y-2 min-w-0 cursor-pointer"';
@@ -3014,8 +3016,8 @@ setTimeout(function(){
   try { if (typeof state === 'undefined' || state.demo || /[?&]demo=1/.test(location.search) || typeof api !== 'function') return; } catch (e) { return; }
   api('getDepartments', {}).then(function(r){ if (r && r.success && r.data && Array.isArray(r.data.departments)) { try { localStorage.setItem('pcr_depts_340', JSON.stringify(r.data.departments)); } catch (e) {} if (typeof pcrMergeDepartments === 'function') pcrMergeDepartments(r.data.departments); } }).catch(function(){});
 }, 1200);
-function r34On(){ return !!state.user && !v3IsSuper() && featureOn('feature_my_schedule') && r36SchedAllowed(); }
-function r36SchedAllowed(){ return !featureOn('feature_schedule_leaders') || v3IsSuper() || v3Has('admin') || v3Has('hod') || v3IsAsst(); } // 3.6.0 leaders-only mode
+function r34On(){ return !!state.user && !v3IsSuper() && featureOn('feature_my_schedule'); } // 3.8.3: Home and Schedule stay visible for staff. feature_schedule_leaders only limits notices.
+function r36SchedAllowed(){ return !featureOn('feature_schedule_leaders') || v3IsSuper() || v3Has('admin') || v3Has('hod') || v3IsAsst(); } // 3.6.0 who receives leaders-only roster notices (does not hide the roster)
 (function(){
   const baseNav = navItems;
   navItems = function(){
@@ -3476,10 +3478,10 @@ function r34ParseWorkbook(sheets, per, opts){
   });
   return out;
 }
-/** "Roster we 05 APRIL 26.xlsx" / "ROSTER WE 02ND AUGUST 2026" → the Monday of that week ('' = no week-ending date in the name) */
+/** "Roster we 05 APRIL 26.xlsx" / "ROSTER W.E. 20 DEC 2026" / "week ending 16 December 2026" → the Monday of that week ('' = no week-ending date in the name) */
 function r34FileWeek(name){
   const MON = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
-  const m = String(name||'').match(/\bw\/?e\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?\s*(\d{2,4})?/i);
+  const m = String(name||'').match(/\b(?:week\s*ending|w\s*[\.\/]?\s*e)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?\s*(\d{2,4})?/i);
   if (!m || !MON[m[2].toLowerCase()]) return '';
   const y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : new Date().getFullYear();
   const sun = y+'-'+String(MON[m[2].toLowerCase()]).padStart(2,'0')+'-'+String(m[1]).padStart(2,'0');
@@ -3489,8 +3491,14 @@ function r34FileWeek(name){
 /** the Monday most department sheets agree on ('' = none) */
 function r34SheetsWeek(sheets, opts){
   const n = {};
-  r34ParseWorkbook(sheets, { start:'1900-01-01', end:'2999-12-31' }, opts || {}).forEach(function(x){ if (x.dates.length >= 5) { const m = r34Monday(x.dates[0]); n[m] = (n[m]||0) + 1; } });
-  const best = Object.keys(n).sort(function(a, b){ return n[b] - n[a]; })[0];
+  r34ParseWorkbook(sheets, { start:'1900-01-01', end:'2999-12-31' }, opts || {}).forEach(function(x){
+    if (x.dates.length < 5) return;
+    const weeks = {};
+    x.dates.forEach(function(dt){ if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return; const m = r34Monday(dt); weeks[m] = (weeks[m]||0)+1; });
+    const best = Object.keys(weeks).sort(function(a, b){ return weeks[b] - weeks[a] || (a < b ? -1 : 1); })[0];
+    if (best) n[best] = (n[best]||0)+1;
+  });
+  const best = Object.keys(n).sort(function(a, b){ return n[b] - n[a] || (a < b ? -1 : 1); })[0];
   return best || '';
 }
 /** the week to use for a whole-resort workbook: the file name wins (dates inside are often stale / typo'd), else the sheets' majority */
@@ -3551,7 +3559,7 @@ async function r34RenderUpload(kind){
   state._r34Codes = d.codes; state._r34Admin = d;
   if (kind === 'weekly') state._r34Dept = d.department;
   const sel = state._r34Period && d.periods.some(function(p){ return p.key === state._r34Period && state._r34PeriodKind === kind; }) ? state._r34Period :
-    ((d.periods.find(function(p){ return p.next && !p.uploads.length; }) || d.periods.find(function(p){ return !p.uploads.length; }) || d.periods.find(function(p){ return p.current; }) || d.periods[0] || {}).key);
+    ((d.periods.find(function(p){ return p.current && !p.uploads.length; }) || d.periods.find(function(p){ return p.next && !p.uploads.length; }) || d.periods.find(function(p){ return !p.uploads.length; }) || d.periods.find(function(p){ return p.current; }) || d.periods[0] || {}).key);
   state._r34Period = sel; state._r34PeriodKind = kind;
   let html = '';
   if (kind === 'weekly' && v3IsAdmin()) html += v3Card('<label class="text-[11px] text-slate-400">Department</label><select id="r34-dept" class="ui-input w-full">'+'<option value="ALL"'+(d.department==='ALL'?' selected':'')+'>All departments (whole-resort workbook)</option>'+(d.departments||[]).map(function(x){ return '<option'+(x===d.department?' selected':'')+'>'+esc(x)+'</option>'; }).join('')+'</select>');
@@ -3594,13 +3602,20 @@ async function r34PickFiles(kind, key, d, files){
 }
 async function r34Preview(kind, key, d, file){
   const box = $('#r34-preview'); box.innerHTML = v3Loading();
-  let t, parsed;
-  const per = r34PeriodOf(kind, key);
+  let t, parsed, per, useKey = key;
   let wb = null;
   try {
     t = await r34ReadFile(file);
+    // 3.8.3: a PCR workbook is the week in its file name (or the dates on the sheet), not whatever week is selected.
+    // On a Friday the selector prefers next week, and remap used to rewrite this week's columns onto that Monday,
+    // so Home (today) and My team today found no rows.
+    if (kind === 'weekly' && t && t.sheets) {
+      const detected = r34WorkbookWeek(file.name, t.sheets, { codes: d.codes || {}, departments: d.departments || [] });
+      if (detected.week && detected.week !== key) useKey = detected.week;
+    }
+    per = r34PeriodOf(kind, useKey);
     wb = r34WorkbookPick(kind, per, d, t);
-    if (wb && kind === 'weekly') { const fw = r34FileWeek(file.name); if (fw && fw !== per.start) wb.parsed.warnings.unshift('The file name says the week of '+r34Short(fw)+', but you are uploading for the week of '+r34Short(per.start)+'. Pick the right week above if that is wrong.'); }
+    if (wb && kind === 'weekly' && useKey !== key) wb.parsed.warnings.unshift('This file is the week of '+r34Short(useKey)+' – '+r34Short(r34Add(useKey, 6))+' (from the file name or the dates on the sheet). It will be saved for that week, so Home shows it on those days. The week selected above was '+r34Short(key)+'.');
     parsed = wb ? wb.parsed : r34ParseTable(t, per, { weekly: kind === 'weekly', department: d.department, allDept: kind !== 'weekly' || d.department === 'ALL', departments: d.departments });
   }
   catch (e) { box.innerHTML = '<p class="text-xs text-rose-200">'+esc(e.message||'Could not read the file')+'</p>'; return; }
@@ -3609,7 +3624,7 @@ async function r34Preview(kind, key, d, file){
   const codes = {}; rows.forEach(function(r){ const c = String(r.cell||r.code||'').trim().toUpperCase(); if (c && !/\d/.test(c)) codes[c] = (codes[c]||0)+1; });
   const known = function(c){ return d.codes && (d.codes[c] !== undefined || (wb && r34IsCode(c, d.codes))); };
   const unknown = Object.keys(codes).filter(function(c){ return !known(c); });
-  state._r34Parsed = { kind: kind, key: key, rows: rows, file: file.name, layout: parsed.layout, department: kind === 'weekly' ? d.department : 'ALL' };
+  state._r34Parsed = { kind: kind, key: useKey, rows: rows, file: file.name, layout: parsed.layout, department: kind === 'weekly' ? d.department : 'ALL' };
   box.innerHTML = '<div class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-3 space-y-1 text-xs" id="r34-prev">'+
     '<p class="text-slate-100 font-semibold">'+esc(file.name)+' · '+(parsed.layout==='workbook'?'PCR roster workbook':parsed.layout==='grid'?'grid (names × dates)':parsed.layout==='rows'?'rows':'?')+'</p>'+
     (wb ? wb.html : '')+
@@ -4195,7 +4210,7 @@ function v35Navigate(tab){
   if (v3IsSuper() && A31_SUPER_NO_TABS[tab]) { toast(A31_SUPER_TOAST,'error'); tab = 'home'; }
   if (tab === 'adminlog' && !a31CanArea(state.logArea || 'admin')) { const a = V35_LOG_AREAS.find(a31CanArea); if (a) state.logArea = a; }
   if (!canPrivilegedTab(tab)) { toast('That area is not part of your role','error'); tab = 'home'; }
-  if (tab === 'schedule' && (!featureOn('feature_my_schedule') || !r36SchedAllowed())) { toast('My Schedule is off for now.','error'); tab = 'more'; }
+  if (tab === 'schedule' && !featureOn('feature_my_schedule')) { toast('My Schedule is off for now.','error'); tab = 'more'; }
   if (state._v3Timer) { clearInterval(state._v3Timer); state._v3Timer = null; }
   if (state._homeRemTimer) { clearInterval(state._homeRemTimer); state._homeRemTimer = null; }
   V35.tok++; // stale renders compare their token and never paint over the next page
@@ -4390,7 +4405,7 @@ function v35BindSummaries(pfx){
     toast('Summaries checked','ok');
   };
 }
-const V35_FLAGS = [['feature_my_schedule','My Schedule','Schedule tab, rosters, own leave in Schedule'],['feature_schedule_leaders','Schedule: leaders only','With My Schedule on, only HOD / asst HOD / admin see it'],['feature_live_roster','Live roster','External roster sheet (read-only)'],['feature_leave_escalation','Leave escalation','HOD → managers by email']];
+const V35_FLAGS = [['feature_my_schedule','My Schedule','Schedule tab, rosters, own leave in Schedule'],['feature_schedule_leaders','Roster notices: leaders only','Staff still see their roster on Home and Schedule. Change notices and Saturday reminders go to HOD / admin only.'],['feature_live_roster','Live roster','External roster sheet (read-only)'],['feature_leave_escalation','Leave escalation','HOD → managers by email']];
 async function v35RenderSystem(){
   const tk = V35.tok, sup = v3IsSuper(), s = state.appSettings || {};
   const prov = s.mail_provider === 'brevo' ? 'brevo' : 'mailapp';
