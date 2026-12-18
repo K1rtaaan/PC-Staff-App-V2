@@ -131,6 +131,37 @@ function r38PrintManifest(d, st){
   w.document.write('<!doctype html><title>Boat manifest ' + esc(d.date) + '</title><style>body{font:13px sans-serif;margin:24px}h1{font-size:18px}h2{font-size:14px;margin:18px 0 6px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:4px 6px;text-align:left}small{color:#555;font-weight:normal}</style><h1>Paradise Cove · Boat manifest · ' + esc(d.date) + '</h1>' + rows + '<p style="margin-top:16px;color:#666">Printed ' + new Date().toLocaleString() + '</p><script>setTimeout(function(){print()},300)<\/script>');
   w.document.close();
 }
+/* ---------- shift lines: one time, or both halves of a split ("06:30–10:30 & 17:00–21:00") ---------- */
+function r38When(x){
+  if (!x) return '';
+  if (x.off) return x.note || x.text || 'Off';
+  if (x.text) return x.text;
+  const segs = [];
+  [[x.start, x.end], [x.start2, x.end2], [x.start3, x.end3]].forEach(function(p){ if (p[0] || p[1]) segs.push((p[0] || '') + (p[1] ? '–' + p[1] : '')); });
+  return segs.join(' & ');
+}
+function r38ShiftLine(x){
+  const when = r38When(x);
+  const split = !x.off && (!!x.split || /&/.test(when));
+  return '<div class="flex items-start justify-between gap-2 py-1 border-b border-slate-800/40 last:border-0 min-w-0 r38-person'+(split?' r38-split':'')+'">'+
+    '<span class="text-[12px] leading-snug min-w-0 truncate '+(x.off?'text-slate-500':'text-slate-100')+'">'+esc(x.name)+'</span>'+
+    '<span class="r38-when text-[11px] leading-snug text-right max-w-[64%] break-words '+(x.off?'text-slate-500':'text-teal-200')+'">'+esc(when)+'</span></div>';
+}
+function r38ShiftLines(list){
+  if (!list || !list.length) return '<p class="text-[11px] text-slate-500">No roster for this day.</p>';
+  return list.map(r38ShiftLine).join('');
+}
+function r38TeamCard(d){
+  const today = (d.shifts && d.shifts.today) || [], tom = (d.shifts && d.shifts.tomorrow) || [];
+  const on = today.filter(function(x){ return !x.off; }), off = today.filter(function(x){ return x.off; });
+  const onM = tom.filter(function(x){ return !x.off; });
+  const splitN = on.filter(function(x){ return x.split || /&/.test(x.text || ''); }).length;
+  return v3Title('fa-people-group','My team for today', '<span class="text-[11px] text-slate-400">'+esc(d.department||'')+'</span>')+
+    '<p class="text-[11px] text-slate-400" id="r38-team-count">'+on.length+' on shift'+(splitN ? ' · '+splitN+' split' : '')+'</p>'+
+    '<div id="r38-team-on">'+r38ShiftLines(on)+'</div>'+
+    (off.length ? '<details class="rounded-xl border border-slate-700/60 bg-slate-900/40 p-2 min-w-0" id="r38-team-off"><summary class="text-[11px] text-slate-400 cursor-pointer">'+off.length+' off today</summary><div class="pt-1">'+r38ShiftLines(off)+'</div></details>' : '')+
+    (onM.length ? '<details class="rounded-xl border border-slate-700/60 bg-slate-900/40 p-2 min-w-0" id="r38-team-tom"><summary class="text-[11px] text-slate-400 cursor-pointer">Tomorrow · '+onM.length+' on shift</summary><div class="pt-1">'+r38ShiftLines(onM)+'</div></details>' : '');
+}
 /* ---------- HOD dashboard (Home) ---------- */
 function r38DashAllowed(){ return !v3IsSuper() && (v3Has('admin') || v3Has('hod') || v3IsAsst()); }
 async function r38LoadDash(dept){
@@ -138,18 +169,18 @@ async function r38LoadDash(dept){
   const admin = v3Has('admin');
   dept = dept || state._r38Dept || (admin ? '' : (state.user.department || ''));
   if (admin && !dept) dept = state.user.department || '';
-  let el = $('#r38-dash'); if (!el) { h.insertAdjacentHTML('beforeend', '<section class="glass rounded-2xl p-4 space-y-3 min-w-0" id="r38-dash">'+v3Title('fa-people-group','My team today')+v3Loading()+'</section>'); el = $('#r38-dash'); }
+  let el = $('#r38-dash'); if (!el) { h.insertAdjacentHTML('beforeend', '<section class="glass rounded-2xl p-4 space-y-3 min-w-0" id="r38-dash">'+v3Title('fa-people-group','My team for today')+v3Loading()+'</section>'); el = $('#r38-dash'); }
   let r = null; try { r = await api('getHodDashboard', { department: dept }); } catch (e) {}
   el = $('#r38-dash'); if (!el || state.tab !== 'home') return;
-  if (!r || !r.success) { el.innerHTML = v3Title('fa-people-group','My team today') + v3Empty(esc((r && r.error) || 'Couldn’t load — pull to refresh')); return; }
+  if (!r || !r.success) { el.innerHTML = v3Title('fa-people-group','My team for today') + v3Empty(esc((r && r.error) || 'Couldn’t load — pull to refresh')); return; }
   const d = r.data; state._r38Dept = d.department;
   const depts = (typeof pcrDepartments === 'function' ? pcrDepartments() : (JSON.parse(r38Ls('pcr_depts_340') || '[]'))) || [];
   const pick = admin ? '<select id="r38-dp" class="rounded-lg bg-slate-900/60 border border-slate-700 px-2 py-1 text-xs text-slate-100 max-w-[45%]">'+depts.map(function(x){ return '<option'+(x===d.department?' selected':'')+'>'+esc(x)+'</option>'; }).join('')+(depts.indexOf(d.department)<0?'<option selected>'+esc(d.department)+'</option>':'')+'</select>' : '<span class="text-[11px] text-slate-400">'+esc(d.department)+'</span>';
-  const sh = function(list){ if (!list.length) return '<p class="text-[11px] text-slate-500">No roster for this day.</p>'; return list.map(function(x){ return '<p class="text-[11px] '+(x.off?'text-slate-500':'text-slate-200')+'">'+esc(x.name)+' · '+(x.off?esc(x.note):esc((x.start||'')+(x.end?'–'+x.end:'')))+'</p>'; }).join(''); };
+  const sh = function(list){ return r38ShiftLines(list); };
   const mv = function(list){ return list.length ? list.map(function(x){ return '<p class="text-[11px] text-slate-200">'+esc(x.name)+' · '+esc(x.boat)+' · '+esc(x.route)+' <span class="text-slate-500">'+esc(x.status)+'</span></p>'; }).join('') : '<p class="text-[11px] text-slate-500">None</p>'; };
   const box = function(id, title, n, inner){ return '<details class="rounded-xl border border-slate-700/60 bg-slate-900/40 p-2 min-w-0" id="'+id+'"><summary class="text-xs text-slate-100 cursor-pointer">'+title+(n!==''?' <span class="text-teal-300">'+n+'</span>':'')+'</summary><div class="pt-1 space-y-0.5">'+inner+'</div></details>'; };
   const onT = d.shifts.today.filter(function(x){ return !x.off; }).length, onM = d.shifts.tomorrow.filter(function(x){ return !x.off; }).length;
-  el.innerHTML = v3Title('fa-people-group','My team today', pick) +
+  el.innerHTML = v3Title('fa-people-group','My team for today', pick) +
     '<div class="grid grid-cols-3 gap-2 text-center"><div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-slate-100 font-semibold">'+onT+'</p><p class="text-[10px] text-slate-400">on shift today</p></div>'+
     '<div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-amber-200 font-semibold">'+d.dinner.notOrdered.length+'</p><p class="text-[10px] text-slate-400">no dinner yet</p></div>'+
     '<div class="rounded-xl bg-slate-900/50 p-2"><p class="text-lg text-sky-200 font-semibold">'+(d.approvals.leave + d.approvals.resortBoat)+'</p><p class="text-[10px] text-slate-400">to approve</p></div></div>'+
@@ -158,6 +189,16 @@ async function r38LoadDash(dept){
     box('r38-d-lv','Pending leave', d.leave.length, (d.leave.length ? d.leave.map(function(l){ return '<p class="text-[11px] text-slate-200">'+esc(l.name)+' · '+esc(l.from)+(l.to!==l.from?' → '+esc(l.to):'')+' <span class="text-slate-500">'+(l.status==='pending_hod'?'waiting for HOD':'waiting for manager')+'</span></p>'; }).join('') : '<p class="text-[11px] text-slate-500">None</p>') + (d.approvals.resortBoat ? '<p class="text-[11px] text-sky-200">Resort boat requests waiting for you: '+d.approvals.resortBoat+'</p>' : '') + '<button type="button" onclick="navigate(\'approvals\')" class="text-[11px] text-teal-300 mt-1">Open Approvals →</button>') +
     box('r38-d-bt','Boat movements', d.moves.today.length + d.moves.tomorrow.length, '<p class="text-[10px] uppercase text-slate-500">Today</p>'+mv(d.moves.today)+'<p class="text-[10px] uppercase text-slate-500 mt-1">Tomorrow</p>'+mv(d.moves.tomorrow));
   const dp = $('#r38-dp'); if (dp) dp.onchange = function(){ state._r38Dept = this.value; r38LoadDash(this.value); };
+  const st = $('#r38-d-st'); if (st && (d.shifts.today || []).some(function(x){ return x.split; })) st.open = true;
+}
+/** Staff who are not a HOD / admin: the same "My team for today" list, without dinner and approvals. */
+async function r38LoadTeam(){
+  const h = $('#r38-home'); if (!h || !state.user || v3IsSuper() || r38DashAllowed() || state.demo) return;
+  let el = $('#r38-team'); if (!el) { h.insertAdjacentHTML('beforeend', '<section class="glass rounded-2xl p-4 space-y-2 min-w-0" id="r38-team">'+v3Title('fa-people-group','My team for today')+v3Loading()+'</section>'); el = $('#r38-team'); }
+  let r = null; try { r = await api('getTeamToday', {}); } catch (e) {}
+  el = $('#r38-team'); if (!el || state.tab !== 'home') return;
+  if (!r || !r.success) { el.innerHTML = v3Title('fa-people-group','My team for today') + v3Empty(esc((r && r.error) || 'Couldn’t load — pull to refresh')); return; }
+  el.innerHTML = r38TeamCard(r.data);
 }
 /* ---------- hooks ---------- */
 (function(){
@@ -167,7 +208,7 @@ async function r38LoadDash(dept){
     if (!state.user || v3IsSuper()) return;
     const anchor = $('#home-dothisnow'); if (!anchor || $('#r38-home')) return;
     anchor.insertAdjacentHTML('beforebegin', '<div id="r38-home" class="space-y-3 min-w-0">'+r38InstallHtml()+'</div>');
-    r38BindInstall(); r38LoadRating(); if (r38DashAllowed()) r38LoadDash();
+    r38BindInstall(); r38LoadRating(); if (r38DashAllowed()) r38LoadDash(); else r38LoadTeam();
   };
   const baseShort = v351RoleShortcuts;
   v351RoleShortcuts = function(){
@@ -194,7 +235,8 @@ async function r38LoadDash(dept){
     if (!state.user || state.demo) return;
     const list = [['getDepartments', {}], ['getMyNotifications', {}], ['getPushConfig', {}]];
     if (!v3IsSuper()) list.push(['getDinnerRatingPrompt', {}]);
-    if (r38DashAllowed() && !v3Has('admin')) list.push(['getHodDashboard', { department: state.user.department || '' }]);
+    if (r38DashAllowed()) { if (!v3Has('admin')) list.push(['getHodDashboard', { department: state.user.department || '' }]); }
+    else if (!v3IsSuper()) list.push(['getTeamToday', {}]);
     list.forEach(function(x){ const k = key(x[0], x[1]); if (!pre[k]) pre[k] = { at: Date.now(), pr: baseApi(x[0], x[1]) }; });
   }
   api = function(a, p){

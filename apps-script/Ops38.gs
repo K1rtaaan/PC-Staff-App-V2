@@ -10,7 +10,7 @@ var R38_BATCH_READS = {
   getMyOrdersSummary: 1, getLeaveRequests: 1, getMyNotifications: 1, getReminders: 1, getSuggestions: 1, getDinnerOrders: 1, getCutoffInfo: 1,
   getAppSettings: 1, getMySchedule: 1, getMyRoster: 1, getHodLeaveSummary: 1, getDailyOpsSummary: 1, getBoatTripSummary: 1, getPendingApprovals: 1,
   getDepartments: 1, getV3Home: 1, getAnnouncements: 1, getChefFeedback: 1, getDinnerPrepList: 1, getMyResortBoat: 1, getResortBoatManifest: 1,
-  getDinnerRatingPrompt: 1, getDishRatings: 1, getBoatManifestDay: 1, getHodDashboard: 1, getMealStatistics: 1,
+  getDinnerRatingPrompt: 1, getDishRatings: 1, getBoatManifestDay: 1, getHodDashboard: 1, getTeamToday: 1, getMealStatistics: 1,
   getDeptUpdates: 1, getPushConfig: 1, getMyGuides: 1, getBreakfastOrders: 1, getLunchOrders: 1
 };
 var R38_BATCH_MAX = 12;
@@ -129,6 +129,74 @@ function getBoatManifestDay(p) {
   return { success: true, data: { date: date, runs: runs } };
 }
 
+/* ---------- team shifts (today / tomorrow), including split segments ---------- */
+function r38ShiftRow(s) {
+  var segs = r34SegmentsFromRow(s);
+  var off = truthy(s.dayOff) || String(s.leaveType || '').trim();
+  var view = {
+    start: segs[0] ? segs[0][0] : (r34Time(s.start) || ''), end: segs[0] ? segs[0][1] : (r34Time(s.end) || ''),
+    start2: segs[1] ? segs[1][0] : '', end2: segs[1] ? segs[1][1] : '',
+    start3: segs[2] ? segs[2][0] : '', end3: segs[2] ? segs[2][1] : '',
+    dayOff: off, leaveType: s.leaveType, code: s.code, roleLabel: s.roleLabel
+  };
+  return {
+    name: String(s.userName || s.rawName || ''),
+    start: view.start, end: view.end, start2: view.start2, end2: view.end2, start3: view.start3, end3: view.end3,
+    segments: segs.map(function (p) { return { start: p[0], end: p[1] }; }),
+    split: segs.length > 1, off: !!off,
+    note: off ? (String(s.leaveType || '') || 'Day off') : r34RoleClean(s.roleLabel, segs),
+    text: off ? (String(s.leaveType || '') || 'Day off') : r34SegText(view, false)
+  };
+}
+function r38TeamBundle(dept) {
+  var today = v3Today(), tom = fijiDateString(addFijiDays(getFijiNow(), 1));
+  var team = sheetToObjects('Users').filter(function (x) { return truthy(x.active) && normDept(x.department) === normDept(dept) && String(x.email).indexOf('@') > 0 && !/^merged\./.test(String(x.email)); });
+  var teamBy = {}; team.forEach(function (x) { teamBy[String(x.email).toLowerCase()] = x; });
+  var shifts = { today: [], tomorrow: [] };
+  try {
+    // One row per person: the shift that actually applies (weekly roster over the monthly one), same rule as My roster.
+    var active = r34ActiveIds();
+    var rows = r34AllRows(false);
+    var filter = {};
+    Object.keys(teamBy).forEach(function (em) { filter[em] = 1; });
+    var nd = normDept(dept);
+    rows.forEach(function (s) {
+      if (!active[String(s.uploadId)]) return;
+      var d = String(s.date).replace(/^'/, '').slice(0, 10);
+      if (d !== today && d !== tom) return;
+      if (normDept(s.rosterDept || s.department) !== nd) return;
+      var em = String(s.userEmail || '').toLowerCase();
+      if (em) filter[em] = 1;
+    });
+    var idx = r34Index(rows, active, today, tom, filter);
+    Object.keys(idx).forEach(function (em) {
+      var u = teamBy[em];
+      [['today', today], ['tomorrow', tom]].forEach(function (pair) {
+        var e = idx[em][pair[1]];
+        if (!e || e.none) return;
+        if (!(u || normDept(e.rosterDept) === nd)) return;
+        shifts[pair[0]].push(r38ShiftRow({
+          userName: u ? r34UserName(u) : (em),
+          start: e.start, end: e.end, start2: e.start2, end2: e.end2, start3: e.start3, end3: e.end3,
+          dayOff: e.dayOff, leaveType: e.leaveType, code: e.code, roleLabel: e.role
+        }));
+      });
+    });
+    ['today', 'tomorrow'].forEach(function (k) { shifts[k].sort(function (a, b) { return (a.off - b.off) || String(a.start).localeCompare(String(b.start)) || a.name.localeCompare(b.name); }); });
+  } catch (e) {}
+  return { today: today, tomorrow: tom, team: team, teamBy: teamBy, shifts: shifts };
+}
+/** Any staff member: who in my department is on today (both halves of a split shift). No dinner / approval detail. */
+function getTeamToday(p) {
+  var u = v3Requester(p);
+  if (!u || !u.email) return { success: false, error: 'Sign in first' };
+  if (isSuperPerm(u)) return { success: false, error: A31_SUPER_BLOCK_MSG, superBlocked: true };
+  var dept = String(u.department || '').trim();
+  if ((isAdminPerm(u) || isSuperPerm(u)) && String(p.department || '').trim()) dept = String(p.department).trim();
+  if (!dept) return { success: false, error: 'Your account has no department' };
+  var b = r38TeamBundle(dept);
+  return { success: true, data: { department: dept, today: b.today, tomorrow: b.tomorrow, teamSize: b.team.length, shifts: b.shifts } };
+}
 /* ---------- HOD dashboard ---------- */
 function getHodDashboard(p) {
   var u = v3Requester(p);
@@ -136,24 +204,8 @@ function getHodDashboard(p) {
   if (!admin && !isDeptLead(u)) return { success: false, error: 'HOD / assistant HOD / admin only' };
   var dept = admin ? String(p.department || u.department || '').trim() : String(u.department || '').trim();
   if (!dept) return { success: false, error: 'Pick a department' };
-  var today = v3Today(), tom = fijiDateString(addFijiDays(getFijiNow(), 1));
-  var team = sheetToObjects('Users').filter(function (x) { return truthy(x.active) && normDept(x.department) === normDept(dept) && String(x.email).indexOf('@') > 0 && !/^merged\./.test(String(x.email)); });
-  var teamBy = {}; team.forEach(function (x) { teamBy[String(x.email).toLowerCase()] = x; });
+  var b = r38TeamBundle(dept), today = b.today, tom = b.tomorrow, team = b.team, teamBy = b.teamBy, shifts = b.shifts;
   var nm = function (x) { return v3Name(x) || x.email; };
-  // roster
-  var shifts = { today: [], tomorrow: [] };
-  try {
-    var active = r34ActiveIds();
-    sheetToObjects(R34.SHIFTS).forEach(function (s) {
-      if (!active[String(s.uploadId)]) return;
-      var d = String(s.date).replace(/^'/, '').slice(0, 10); if (d !== today && d !== tom) return;
-      var em = String(s.userEmail || '').toLowerCase();
-      if (!(teamBy[em] || normDept(s.department) === normDept(dept))) return;
-      var off = truthy(s.dayOff) || String(s.leaveType || '').trim();
-      (d === today ? shifts.today : shifts.tomorrow).push({ name: String(s.userName || em), start: r34Time(s.start) || '', end: r34Time(s.end) || '', off: !!off, note: off ? (String(s.leaveType || '') || 'Day off') : String(s.roleLabel || '') });
-    });
-    ['today', 'tomorrow'].forEach(function (k) { shifts[k].sort(function (a, b) { return (a.off - b.off) || String(a.start).localeCompare(String(b.start)) || a.name.localeCompare(b.name); }); });
-  } catch (e) {}
   // dinner tomorrow
   var ordered = {};
   sheetToObjects('Dinner Orders').forEach(function (o) { if (v3Date(o.serviceDate) === tom && !/cancel|declin|reject/i.test(String(o.status))) ordered[String(o.userEmail).toLowerCase()] = String(o.mealChoice || ''); });
@@ -186,7 +238,7 @@ function routeOps38(action, p) {
   var map = {
     getDinnerRatingPrompt: getDinnerRatingPrompt,
     rateDinner: function (q) { return withIdempotency('rateDinner', q, rateDinner); },
-    getDishRatings: getDishRatings, getBoatManifestDay: getBoatManifestDay, getHodDashboard: getHodDashboard
+    getDishRatings: getDishRatings, getBoatManifestDay: getBoatManifestDay, getHodDashboard: getHodDashboard, getTeamToday: getTeamToday
   };
   return map[action] ? map[action](p) : null;
 }

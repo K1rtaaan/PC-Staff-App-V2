@@ -3198,15 +3198,17 @@ function r34Countdown(d){
   return d.hasRoster ? '<div class="rounded-xl bg-slate-800/60 p-3" id="sch-countdown"><p class="text-xs text-slate-300">No day off on the roster yet.</p></div>' : '';
 }
 function r34DayRow(x, today){
-  return '<div class="v3-row py-1.5 border-b border-slate-700/40 last:border-0 text-xs min-w-0'+(x.date===today?' bg-teal-500/10 rounded-lg px-1':'')+'"><span class="text-slate-200 shrink-0 w-24">'+esc(x.label)+'</span>'+
-    '<span class="min-w-0 truncate text-right">'+v3Chip(esc(x.text), R34_TONE[x.status]||'mute')+(x.role?' <span class="text-[10px] text-slate-400">'+esc(x.role)+'</span>':'')+(x.pending?' <span class="text-[10px] text-amber-300">'+esc(x.pending)+' asked</span>':'')+'</span></div>';
+  const split = !!(x && (x.split || /&/.test(x.text || '')));
+  const chip = v3Chip(esc(x.text), R34_TONE[x.status]||'mute').replace('class="v3-chip ', split ? 'class="v3-chip v3-split ' : 'class="v3-chip ');
+  return '<div class="v3-row py-1.5 border-b border-slate-700/40 last:border-0 text-xs min-w-0 items-start'+(x.date===today?' bg-teal-500/10 rounded-lg px-1':'')+'"><span class="text-slate-200 shrink-0 w-24">'+esc(x.label)+'</span>'+
+    '<span class="min-w-0 text-right">'+chip+(x.role?' <span class="text-[10px] text-slate-400">'+esc(x.role)+'</span>':'')+(x.pending?' <span class="text-[10px] text-amber-300">'+esc(x.pending)+' asked</span>':'')+'</span></div>';
 }
 /** 3.5.1: the first card of Schedule › My roster (today's shift, status, countdown to the next day off, pattern).
  *  Shared by Schedule and the staff Home tab (same data: the 'r34my' cache, one getMyRoster call). */
 function r34TodayInnerHtml(d){ // 3.5.2: shared by Schedule › My roster (card) and the Home greeting card (block)
   const t = d.today || {};
   return v3Title('fa-sun','Today · '+esc(t.label||''), v3Chip(esc(t.status==='work'?'Working':t.status==='leave'?'Leave':t.status==='off'?'Off':t.status==='released'?'Released':'—'), R34_TONE[t.status]||'mute'))+
-    '<p class="text-2xl font-semibold text-slate-100" id="sch-today">'+esc(t.text||'')+'</p>'+r34Countdown(d)+
+    '<p class="text-2xl font-semibold text-slate-100 break-words leading-tight" id="sch-today">'+esc(t.text||'')+'</p>'+r34Countdown(d)+
     (!d.hasRoster ? '<p class="text-xs text-slate-400">No roster uploaded for you yet. Your HOD uploads the weekly roster before each week; admins upload the monthly resort roster.</p>' : '')+
     (d.pattern ? '<p class="text-[11px] text-slate-400">Roster pattern: <span class="text-slate-200" id="sch-pattern">'+esc(d.pattern)+'</span></p>' : '');
 }
@@ -3232,7 +3234,7 @@ function r34RosterHtml(d){
     body = '<div class="r34-cal">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(function(w){ return '<div class="text-[10px] text-slate-500 text-center">'+w+'</div>'; }).join('')+
       new Array(lead).fill('<div></div>').join('')+m.days.map(function(x){
         const n = +x.date.slice(8,10), cls = x.status === 'work' ? 'r34-work' : x.status === 'off' ? 'r34-off' : x.status === 'leave' ? 'r34-leave' : '';
-        const sm = x.status === 'work' ? (x.start ? x.start.replace(/^0/,'') : esc(x.text)) : x.status === 'leave' ? esc(x.code || (x.leaveType||'Leave').split(' ')[0]) : x.status === 'off' ? 'OFF' : '';
+        const sm = r34CalMark(x);
         return '<div class="r34-cell '+cls+(x.date===today?' r34-today':'')+'" title="'+esc(x.label+': '+x.text)+'"><span class="block text-slate-200 font-semibold">'+n+'</span><span class="block text-slate-300 truncate">'+sm+'</span></div>';
       }).join('')+'</div><div class="flex gap-3 text-[10px] text-slate-400 pt-1"><span><i class="inline-block w-2 h-2 rounded-sm r34-work mr-1"></i>Work</span><span><i class="inline-block w-2 h-2 rounded-sm r34-off mr-1"></i>Off</span><span><i class="inline-block w-2 h-2 rounded-sm r34-leave mr-1"></i>Leave</span></div>';
   }
@@ -3261,7 +3263,33 @@ function r34LeaveHtml(d){
 
 /* r34parse:begin */
 /* ---------- reading roster files (SheetJS; real date cells, raw serials, d/m vs m/d decided by the period) ---------- */
+function r34CalMark(x){
+  if (!x || x.status !== 'work') return !x ? '' : x.status === 'leave' ? esc(x.code || (x.leaveType||'Leave').split(' ')[0]) : x.status === 'off' ? 'OFF' : '';
+  const bits = [x.start, x.start2, x.start3].filter(Boolean).map(function(t){ return String(t).replace(/^0(?=\d:)/,''); });
+  return esc(bits.join(' · ') || x.text || '');
+}
 function r34Hdr(s){ return String(s==null?'':s).toLowerCase().replace(/[^a-z]/g,''); }
+/** Header → { k:'start'|'end', n:1|2|3 } so "Shift 2 Start" is not confused with "Start" (digits are stripped by r34Hdr). */
+function r34TimeHeader(raw){
+  const s = String(raw == null ? '' : raw).toLowerCase().replace(/[_./]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  let m = s.match(/^(?:shift\s+)?([123])(?:st|nd|rd)?\s+(start|end)(?:\s+time)?$/);
+  if (m) return { k: m[2], n: +m[1] };
+  m = s.match(/^(start|end)(?:\s+time)?(?:\s+([123]))?$/);
+  if (m) return { k: m[1], n: m[2] ? +m[2] : 1 };
+  m = s.match(/^(split|second|third|2nd|3rd)\s+(start|end)(?:\s+time)?$/);
+  if (m) return { k: m[2], n: (m[1] === 'third' || m[1] === '3rd') ? 3 : 2 };
+  if (/^(from|time in|timein|begin)$/.test(s)) return { k: 'start', n: 1 };
+  if (/^(to|time out|timeout|finish)$/.test(s)) return { k: 'end', n: 1 };
+  if (s === 'in') return { k: 'start', n: 1 };
+  if (s === 'out') return { k: 'end', n: 1 };
+  return null;
+}
+function r34LooksSplit(r){
+  if (!r) return false;
+  if (r.start2 || r.end2 || r.start3 || r.end3) return true;
+  return /\d[:.]?\d*\s*[-–—]\s*\d.*(?:&|\band\b|,|\/).*\d[:.]?\d*\s*[-–—]\s*\d/.test(String(r.cell || r.code || r.start || ''));
+}
 const R34_COLS = { name:/^(name|staffname|employee|employeename|staff|fullname)$/, department:/^(department|dept|section|team)$/, date:/^(date|day|shiftdate)$/,
   start:/^(start|starttime|from|timein|in|begin)$/, end:/^(end|endtime|to|timeout|out|finish)$/, dayOff:/^(dayoff|off|rdo|isdayoff)$/, code:/^(code|shift|status|type|leave|leavecode)$/, role:/^(role|position|notes|note|remarks)$/,
   employeeCode:/^(employeecode|empcode|staffcode|payrollcode|newcode|empno|employeeno|employeenumber|staffno|glcode|codeno)$/ }; // 3.4.0: matched first when present
@@ -3323,7 +3351,13 @@ function r34ParseTable(t, per, opts){
   let hi = -1, layout = '', cols = {};
   for (let i = 0; i < Math.min(raw.length, 25) && hi < 0; i++) {
     const h = (txt[i]||[]).map(r34Hdr), c = {};
-    h.forEach(function(x, j){ Object.keys(R34_COLS).forEach(function(k){ if (c[k] === undefined && R34_COLS[k].test(x)) c[k] = j; }); });
+    (txt[i]||[]).forEach(function(rawH, j){
+      const th = r34TimeHeader(rawH);
+      if (th && th.n > 1) { const key = th.k + th.n; if (c[key] === undefined) c[key] = j; return; } // Shift 2 Start must not steal the Start column
+      const x = h[j];
+      Object.keys(R34_COLS).forEach(function(k){ if (c[k] === undefined && R34_COLS[k].test(x)) c[k] = j; });
+      if (th && th.n === 1 && c[th.k] === undefined) c[th.k] = j;
+    });
     if (c.name !== undefined && c.date !== undefined) { hi = i; layout = 'rows'; cols = c; break; }
     if (c.name !== undefined || (raw[i]||[]).length > 3) {
       const dc = {}; (raw[i]||[]).forEach(function(v, j){ if (j === c.name || j === c.department || j === c.employeeCode) return; const iso = r34DateOf(v, (txt[i]||[])[j], per); if (iso) dc[j] = iso; });
@@ -3343,13 +3377,14 @@ function r34ParseTable(t, per, opts){
     if (layout === 'rows') {
       const date = r34DateOf(R[cols.date], X[cols.date], per);
       const o = { rawName: name, department: dep, date: date || String(X[cols.date]||''), row: i + 1 };
-      if (cols.start !== undefined) o.start = r34CellText(R[cols.start], X[cols.start]);
-      if (cols.end !== undefined) o.end = r34CellText(R[cols.end], X[cols.end]);
+      const putTime = function(key){ if (cols[key] === undefined) return; const v = r34CellText(R[cols[key]], X[cols[key]]); if (v) o[key] = v; };
+      putTime('start'); putTime('end'); putTime('start2'); putTime('end2'); putTime('start3'); putTime('end3');
+      if (o.start && !o.end && r34LooksSplit({ start: o.start })) { o.cell = o.start; delete o.start; } // "06:30-10:30 & 17:00-21:00" typed in Start
       if (cols.dayOff !== undefined) o.dayOff = String(X[cols.dayOff]||'').trim();
       if (cols.code !== undefined) { const c = String(X[cols.code]||'').trim(); if (/\d.*[-–].*\d/.test(c) && !o.start) o.cell = c; else o.code = c; }
       if (cols.role !== undefined) o.roleLabel = String(X[cols.role]||'').trim().slice(0, 40);
       if (cols.employeeCode !== undefined) o.employeeCode = String(X[cols.employeeCode]||'').trim().slice(0, 12);
-      if (!o.start && !o.end && !o.code && !o.cell && !o.dayOff) continue;
+      if (!o.start && !o.end && !o.start2 && !o.end2 && !o.start3 && !o.end3 && !o.code && !o.cell && !o.dayOff) continue;
       rows.push(o);
     } else {
       Object.keys(cols.dates).forEach(function(j){
@@ -3366,7 +3401,7 @@ function r34ParseTable(t, per, opts){
 
 /* PCR weekly roster workbook (the real files): one sheet per department; row 1–3 = day names + real date cells in every
  * other column (Mon B, Tue D, …: each day = a Start/End column pair); then per person: a name row (with day labels or
- * codes such as DAY OFF, RDO, AL, LWOP), 1–4 time rows (split shifts; the pay row "Salary / Hourly / Wage", role rows),
+ * codes such as DAY OFF, RDO, AL, LWOP), 1–4 time rows (split shifts kept as separate segments; the pay row "Salary / Hourly / Wage", role rows),
  * and a "day total" row. Section rows (MAIN KITCHEN TEAM, DONU RESTAURANT - LUNCH, …) and the Summary / Man hrs sheets are skipped. */
 const R34_WB_SKIP = /^(summary|man ?hrs.*|man ?hours.*|floor ?\d*|sheet ?\d+|codes)$/i;
 const R34_PAY = /^(salary|hourly|wages?|wagw)\b|\bdays? ?on\b|^(rooms|laundry)$/i;
@@ -3465,9 +3500,11 @@ function r34ParseWorkbook(sheets, per, opts){
         if (pay) o.payType = pay; if (pos) o.position = String(pos).slice(0, 60);
         if (code) o.code = code;
         else if (pairs.length) {
-          o.start = pairs[0][0]; o.end = pairs[pairs.length-1][1];
+          o.start = pairs[0][0]; o.end = pairs[0][1];
+          if (pairs[1]) { o.start2 = pairs[1][0]; o.end2 = pairs[1][1]; }
+          if (pairs[2]) { o.start3 = pairs[2][0]; o.end3 = pairs[2][1]; }
           const lab = texts.join(' / ');
-          o.roleLabel = ((lab ? lab + (pairs.length > 1 ? ' · ' : '') : '') + (pairs.length > 1 ? pairs.map(function(p){ return p[0].replace(/^0/,'')+'–'+p[1].replace(/^0/,''); }).join(', ') : '')).slice(0, 80);
+          if (lab) o.roleLabel = lab.slice(0, 80);
         } else if (texts.length) o.code = texts[0];
         else return; // blank = nothing rostered that day
         res.rows.push(o);
@@ -3501,7 +3538,10 @@ function r34WorkbookWeek(fileName, sheets, opts){
 }
 /** shifts → a signature that ignores the dates (same people, same weekday, same times / codes) — "possible duplicate" check */
 function r34WeekSig(rows, start){
-  return rows.map(function(r){ return String(r.rawName).toLowerCase().replace(/\s+/g,' ')+'|'+r.department+'|'+Math.round((r34D(r.date) - r34D(start)) / 86400000)+'|'+(r.start||'')+'|'+(r.end||'')+'|'+String(r.code||'').toUpperCase(); }).sort().join('\n');
+  return rows.map(function(r){
+    const extra = (r.start2 || r.end2 || r.start3 || r.end3) ? '|'+(r.start2||'')+'|'+(r.end2||'')+'|'+(r.start3||'')+'|'+(r.end3||'') : '';
+    return String(r.rawName).toLowerCase().replace(/\s+/g,' ')+'|'+r.department+'|'+Math.round((r34D(r.date) - r34D(start)) / 86400000)+'|'+(r.start||'')+'|'+(r.end||'')+'|'+String(r.code||'').toUpperCase()+extra;
+  }).sort().join('\n');
 }
 /* r34parse:end */
 
@@ -3510,13 +3550,14 @@ function r34TemplateRows(kind, key, dept){
   const per = r34PeriodOf(kind, key), days = [];
   for (let d = per.start; d <= per.end; d = r34Add(d,1)) days.push(d);
   if (kind === 'weekly') {
-    const ex = [['Example Person', ['07:00','15:00','',''], 1], ['Another Person', ['14:00','22:00','',''], 3]];
-    const out = [['Name','Department','Date','Start','End','Day off','Code','Notes','Employee code']];
-    ex.forEach(function(e){ days.forEach(function(d, i){ const off = (i % 7) === e[2] || (i % 7) === e[2] + 1; out.push([e[0], dept || 'Your department', d, off ? '' : e[1][0], off ? '' : e[1][1], off ? 'yes' : '', i === 4 && e[2] === 3 ? 'AL' : '', '']); }); });
+    // [name, start, end, shift2 start, shift2 end, day-off weekday]. Shift 2 columns stay blank for a normal shift.
+    const ex = [['Example Person', '07:00', '15:00', '', '', 1], ['Split Shift Example', '06:30', '10:30', '17:00', '21:00', 2]];
+    const out = [['Name','Department','Date','Start','End','Shift 2 Start','Shift 2 End','Day off','Code','Notes','Employee code']];
+    ex.forEach(function(e){ days.forEach(function(d, i){ const off = (i % 7) === e[5] || (i % 7) === e[5] + 1; out.push([e[0], dept || 'Your department', d, off ? '' : e[1], off ? '' : e[2], off ? '' : e[3], off ? '' : e[4], off ? 'yes' : '', '', '', '']); }); });
     return { aoa: out, dates: [] };
   }
   const head = ['Name','Department'].concat(days);
-  const ex = [['Example Person','Housekeeping','7-3',[5,6]], ['Another Person','Kitchen','06:00-14:00',[0,1]], ['Third Person','Front Office','2pm-10pm',[2]]];
+  const ex = [['Example Person','Housekeeping','7-3',[5,6]], ['Split Shift Example','Kitchen','06:30-10:30 & 17:00-21:00',[0,1]], ['Third Person','Front Office','2pm-10pm',[2]]];
   const out = [head].concat(ex.map(function(e){ return [e[0], e[1]].concat(days.map(function(d, i){ const wd = (r34D(d).getUTCDay()+6)%7; return e[3].indexOf(wd) >= 0 ? 'OFF' : (i === 9 && e[0] === 'Third Person' ? 'AL' : e[2]); })); }));
   return { aoa: out, dates: days };
 }
@@ -3527,10 +3568,10 @@ async function r34Template(kind, key, dept, fmt){
   await ensureSheetJS();
   const ws = XLSX.utils.aoa_to_sheet(t.aoa);
   if (t.dates.length) t.dates.forEach(function(d, i){ const ref = XLSX.utils.encode_cell({ r:0, c:i+2 }); ws[ref] = { t:'d', v: new Date(d+'T00:00:00Z'), z:'ddd d mmm' }; }); // real date cells
-  ws['!cols'] = t.aoa[0].map(function(h, i){ return { wch: i < 2 ? 18 : (kind === 'weekly' ? 11 : 9) }; });
+  ws['!cols'] = t.aoa[0].map(function(h, i){ return { wch: Math.max(i < 2 ? 18 : (kind === 'weekly' ? 12 : 9), String(h || '').length + 1) }; });
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Roster');
   const codes = (state._r34Codes ? Object.keys(state._r34Codes).map(function(k){ return [k, state._r34Codes[k]]; }) : [['OFF','Day off'],['AL','Annual leave'],['SL','Sick leave'],['FL','Family / Bereavement'],['PH','Public holiday']]);
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code','Meaning']].concat(codes).concat([[],['Shift','07:00-15:00, 7-3, 0700-1500, 2pm-10pm']])), 'Codes');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code','Meaning']].concat(codes).concat([[],['Shift','07:00-15:00, 7-3, 0700-1500, 2pm-10pm'],['Split shift','Leave Shift 2 blank for a normal day. For a split day fill Shift 2 Start and Shift 2 End (for example 06:30–10:30 and 17:00–21:00). On a grid, write both in the day cell: 06:30-10:30 & 17:00-21:00']])), 'Codes');
   const out = XLSX.write(wb, { bookType:'xlsx', type:'array', cellDates:true });
   downloadBlob(name, new Blob([out], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
@@ -3565,8 +3606,8 @@ async function r34RenderUpload(kind){
   const lab = (d.periods.find(function(p){ return p.key === sel; })||{}).label || sel;
   html += v3Card(v3Title('fa-file-arrow-up','Upload · '+esc(lab))+
     '<div class="grid grid-cols-2 gap-2"><button type="button" class="r34-tpl rounded-lg py-2 text-xs border border-slate-600 text-slate-200" data-f="xlsx"><i class="fa-solid fa-file-excel mr-1"></i>Template XLSX</button><button type="button" class="r34-tpl rounded-lg py-2 text-xs border border-slate-600 text-slate-200" data-f="csv"><i class="fa-solid fa-file-csv mr-1"></i>Template CSV</button></div>'+
-    '<p class="text-[10px] text-slate-500">'+(kind === 'weekly' ? 'Rows: Name, Department, Date, Start, End, Day off, Code — or a grid (names down the side, dates across the top).' : 'Grid: names down the side, dates across the top, a Department column (or department heading rows) — or rows: Name, Department, Date, Start, End, Day off, Code.')+
-    ' Cells: 07:00-15:00, 7-3, OFF, AL, SL, PH… Real Excel date cells are read as dates; written dates like 5/10 are read as day/month unless only month/day fits the period.</p>'+
+    '<p class="text-[10px] text-slate-500">'+(kind === 'weekly' ? 'Rows: Name, Department, Date, Start, End, optional Shift 2 Start, Shift 2 End, Day off, Code — or a grid (names down the side, dates across the top).' : 'Grid: names down the side, dates across the top, a Department column (or department heading rows) — or rows: Name, Department, Date, Start, End, optional Shift 2 Start / Shift 2 End, Day off, Code.')+
+    ' A normal shift uses Start and End only; leave Shift 2 blank. A split shift (Kitchen, F&amp;B) fills both, or one cell: 06:30-10:30 &amp; 17:00-21:00. Also 07:00-15:00, 7-3, OFF, AL, SL, PH. Older files with only Start and End still upload. Real Excel date cells are read as dates; written dates like 5/10 are read as day/month unless only month/day fits the period.</p>'+
     '<input id="r34-file" type="file" accept=".xlsx,.xlsm,.xls,.csv"'+(kind !== 'weekly' ? ' multiple' : '')+' class="w-full text-xs text-slate-200"/><div id="r34-preview"></div>', 'r34-upcard');
   if (kind === 'monthly' && d.weeks) html += r34WeeksCard(d);
   if ((d.released||[]).length) html += r34ReleasedCard(d.released);
@@ -3613,7 +3654,7 @@ async function r34Preview(kind, key, d, file){
   box.innerHTML = '<div class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-3 space-y-1 text-xs" id="r34-prev">'+
     '<p class="text-slate-100 font-semibold">'+esc(file.name)+' · '+(parsed.layout==='workbook'?'PCR roster workbook':parsed.layout==='grid'?'grid (names × dates)':parsed.layout==='rows'?'rows':'?')+'</p>'+
     (wb ? wb.html : '')+
-    '<p class="text-slate-300">'+rows.length+' entries · '+Object.keys(names).length+' names'+(outside?' · <span class="text-amber-300">'+outside+' outside '+esc(r34Short(per.start))+' – '+esc(r34Short(per.end))+' (skipped)</span>':'')+'</p>'+
+    '<p class="text-slate-300">'+rows.length+' entries · '+Object.keys(names).length+' names'+(outside?' · <span class="text-amber-300">'+outside+' outside '+esc(r34Short(per.start))+' – '+esc(r34Short(per.end))+' (skipped)</span>':'')+(rows.some(r34LooksSplit)?' · <span class="text-teal-200">'+rows.filter(r34LooksSplit).length+' split shift'+(rows.filter(r34LooksSplit).length===1?'':'s')+'</span>':'')+'</p>'+
     (Object.keys(codes).length ? '<p class="text-slate-400">Codes: '+Object.keys(codes).map(function(c){ return esc(c)+' ×'+codes[c]+(d.codes && d.codes[c] ? ' = '+esc(d.codes[c]) : known(c) ? ' = leave/off (spelling variant)' : ' <span class="text-amber-300">(not a leave code)</span>'); }).join(', ')+'</p>' : '')+
     parsed.warnings.map(function(w){ return '<p class="text-amber-200">'+esc(w)+'</p>'; }).join('')+
     (unknown.length ? '<p class="text-amber-200">Unknown codes are stored as text (not leave). Add them in Leave allowances & codes to count them.</p>' : '')+
