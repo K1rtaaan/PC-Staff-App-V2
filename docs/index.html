@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" href="assets/golden-logo.jpg"/>
 <link rel="apple-touch-icon" href="assets/golden-logo.jpg"/>
-<link rel="stylesheet" href="assets/fa/fa.css?v=3.8.2"/>
+<link rel="stylesheet" href="assets/fa/fa.css?v=3.9.0"/>
 <style>
 :root {
   color-scheme: dark;
@@ -184,6 +184,9 @@ button:not(:disabled):active, .ui-btn:not(:disabled):active, .quick-tile:active,
 .code-ov-digits { font-size: 2.75rem; letter-spacing: .3rem; line-height: 1; }
 /* 3.0 layout helpers */
 .v3-chip { display:inline-flex; align-items:center; gap:.25rem; border-radius:999px; padding:.1rem .5rem; font-size:.65rem; font-weight:600; white-space:nowrap; }
+.v3-chip.v3-split { white-space:normal; line-height:1.3; text-align:right; justify-content:flex-end; }
+.r38-when { max-width:64%; overflow-wrap:anywhere; text-align:right; }
+#sch-today { overflow-wrap:anywhere; }
 .v3-section-title { font-size:.7rem; letter-spacing:.06em; text-transform:uppercase; color:#94a3b8; font-weight:600; }
 .v3-row { display:flex; align-items:center; justify-content:space-between; gap:.5rem; min-width:0; }
 .v3-tile { display:flex; flex-direction:column; align-items:flex-start; gap:.35rem; min-height:4.25rem; padding:.7rem; border-radius:.9rem; border:1px solid rgba(51,65,85,.85); background:rgba(15,23,42,.72); text-align:left; }
@@ -210,7 +213,7 @@ button:not(:disabled):active, .ui-btn:not(:disabled):active, .quick-tile:active,
 @media print{.pcr-credit-wrap{display:none}}
 </style>
 <!-- 2.10.0: self-hosted purged Tailwind (tools/ builds it); loaded after the inline styles like the old CDN -->
-<link rel="stylesheet" href="assets/app.css?v=3.8.2"/>
+<link rel="stylesheet" href="assets/app.css?v=3.9.0"/>
 </head>
 <body class="text-slate-100 antialiased">
 
@@ -218,7 +221,7 @@ button:not(:disabled):active, .ui-btn:not(:disabled):active, .quick-tile:active,
 <script>
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzZFZhIgebzM8tegKAmE6ia6hoUD_eyrVBfYUmPS1jW60uV3NSyIkJLq7iZYIrdNi8/exec';
 const API_URL = SCRIPT_URL;
-const APP_VERSION = '3.8.2';
+const APP_VERSION = '3.9.0';
 const PCR_DEPARTMENTS = ['F&B','Bar','Kitchen','Boatman','Porters','Kids Club','BR Kitchen','Donu Kitchen','Housekeeping','Grounds','Spa','Maintenance','Diveshop','Activities','Security','Management','IT/Office','Front Office','Stores','Medical','Other']; // 3.4.1: + Medical · 3.5.0: no "Admin" department (a role only) — listing "HR" → Management; "Construction" = Maintenance
 /* 3.4.0: the server's department list (App Setting "departments") wins; merged in place (never removes/renames), cached for the sign-up form */
 const PCR_REMOVED_DEPTS = ['band','naisoso']; // 3.4.1 (Pranav): not app departments
@@ -1354,7 +1357,7 @@ const R38_BATCHABLE = { getDinnerMenus:1, myBoatBookings:1, getEmergencyTravel:1
   getMyOrdersSummary:1, getLeaveRequests:1, getMyNotifications:1, getReminders:1, getSuggestions:1, getDinnerOrders:1, getCutoffInfo:1, getAppSettings:1,
   getMySchedule:1, getMyRoster:1, getHodLeaveSummary:1, getDailyOpsSummary:1, getBoatTripSummary:1, getPendingApprovals:1, getDepartments:1, getV3Home:1,
   getAnnouncements:1, getChefFeedback:1, getDinnerPrepList:1, getMyResortBoat:1, getResortBoatManifest:1, getDinnerRatingPrompt:1, getDishRatings:1,
-  getBoatManifestDay:1, getHodDashboard:1, getMealStatistics:1, getDeptUpdates:1, getPushConfig:1, getMyGuides:1, getBreakfastOrders:1, getLunchOrders:1 };
+  getBoatManifestDay:1, getHodDashboard:1, getTeamToday:1, getMealStatistics:1, getDeptUpdates:1, getPushConfig:1, getMyGuides:1, getBreakfastOrders:1, getLunchOrders:1 };
 let r38Q = [], r38T = null;
 function api(action, payload){
   payload = payload || {};
@@ -3586,8 +3589,7 @@ async function renderSchedule(){
       html += '<p class="text-xs text-sand-200/50">No roster uploaded yet — your HOD will upload soon.</p>';
     } else {
       weekly.forEach(s => {
-        html += '<div class="rounded-lg bg-slate-900/40 px-3 py-2 text-xs flex justify-between gap-2"><span>'+esc(s.date||'—')+(s.roleLabel?' · '+esc(s.roleLabel):'')+'</span>'+
-          (s.dayOff===true||s.dayOff==='TRUE'||s.dayOff==='true'?'<span class="text-amber-300">DAY OFF</span>':'<span class="text-teal-300">'+esc(s.start)+' – '+esc(s.end)+'</span>')+'</div>';
+        html += '<div class="rounded-lg bg-slate-900/40 px-3 py-2 text-xs flex justify-between gap-2"><span>'+esc(s.date||'—')+(s.roleLabel?' · '+esc(s.roleLabel):'')+'</span>'+rosterWhenHtml(s)+'</div>';
       });
     }
     html += '</div>';
@@ -3597,8 +3599,7 @@ async function renderSchedule(){
       html += '<p class="text-xs text-sand-200/50">No roster uploaded yet — your HOD will upload soon.</p>';
     } else {
       monthly.forEach(s => {
-        html += '<div class="rounded-lg bg-slate-900/40 px-3 py-2 text-xs flex justify-between gap-2"><span>'+esc(s.date||'—')+'</span>'+
-          (s.dayOff===true||s.dayOff==='TRUE'||s.dayOff==='true'?'<span class="text-amber-300">DAY OFF</span>':'<span class="text-teal-300">'+esc(s.start)+' – '+esc(s.end)+'</span>')+'</div>';
+        html += '<div class="rounded-lg bg-slate-900/40 px-3 py-2 text-xs flex justify-between gap-2"><span>'+esc(s.date||'—')+'</span>'+rosterWhenHtml(s)+'</div>';
       });
     }
     html += '</div>';
@@ -3611,8 +3612,7 @@ async function renderSchedule(){
         html += '<p class="text-xs text-sand-200/50">No matching shifts found for your name in the live roster sheet.</p>';
       } else {
         (live.shifts||[]).forEach(s => {
-          html += '<div class="rounded-lg bg-slate-900/40 px-3 py-2 text-xs flex justify-between gap-2"><span>'+esc(s.date||'—')+'</span>'+
-            (s.dayOff?'<span class="text-amber-300">DAY OFF</span>':'<span class="text-teal-300">'+esc(s.start)+' – '+esc(s.end)+'</span>')+'</div>';
+          html += '<div class="rounded-lg bg-slate-900/40 px-3 py-2 text-xs flex justify-between gap-2"><span>'+esc(s.date||'—')+'</span>'+rosterWhenHtml(s)+'</div>';
         });
         if (!(live.shifts||[]).length) html += '<p class="text-xs text-sand-200/50">Matched, but no shifts in the current week window.</p>';
       }
@@ -3631,7 +3631,7 @@ async function renderSchedule(){
           ? '<input id="roster-dept" class="w-full rounded-xl px-3 py-2 text-sm" placeholder="Department filter (blank = ALL)"/>'
           : '<p class="text-[10px] text-slate-500">Department: '+esc(state.user.department||'—')+'</p>')+
         '<input id="roster-file" type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" class="w-full text-xs text-sand-200"/>'+
-        '<p class="text-[10px] text-slate-500">CSV template: <code class="text-teal-400">name,department,date,start,end,dayOff</code></p>'+
+        '<p class="text-[10px] text-slate-500">CSV template: <code class="text-teal-400">name,department,date,start,end,dayOff</code> — add <code class="text-teal-400">start2,end2</code> for a split shift (leave them blank on a normal day). Or one cell: <code class="text-teal-400">06:30-10:30 &amp; 17:00-21:00</code>.</p>'+
         '<div id="roster-preview" class="hidden space-y-2 text-xs"></div>'+
         '<button id="btn-roster-parse" class="btn-primary w-full rounded-xl py-2 text-sm text-white">Parse file</button>'+
         '<button id="btn-roster-uploads" class="w-full text-xs text-teal-400 py-1">Recent uploads →</button>'+
@@ -3735,7 +3735,7 @@ async function handleRosterFileParse(){
     preview.innerHTML = '<p class="text-teal-300">Parsed <b>'+shifts.length+'</b> shift row(s) from '+esc(file.name)+'</p>'+
       '<p class="text-[10px] text-slate-500">Confirm to match names to Users and replace this '+esc(period)+' roster for '+esc(department||'ALL')+'.</p>'+
       '<div class="max-h-32 overflow-y-auto rounded bg-slate-900/40 p-2 space-y-1">'+
-      shifts.slice(0,12).map(s => '<p>'+esc(s.rawName||s.name||'')+' · '+esc(s.date||'')+' · '+(s.dayOff?'OFF':esc((s.start||'')+'-'+(s.end||'')))+'</p>').join('')+
+      shifts.slice(0,12).map(s => '<p>'+esc(s.rawName||s.name||'')+' · '+esc(s.date||'')+' · '+(s.dayOff?'OFF':esc(rosterWhenText(s)))+'</p>').join('')+
       (shifts.length>12?'<p class="text-slate-500">… +'+(shifts.length-12)+' more</p>':'')+
       '</div>'+
       '<button id="btn-roster-confirm" class="btn-primary w-full rounded-xl py-2 text-sm text-white mt-2">Confirm upload</button>';
@@ -3821,13 +3821,28 @@ function ensurePdfJs(){
   return _pdfjsReady;
 }
 
+function rosterWhenText(s){
+  if (!s) return '';
+  const bits = [];
+  [[s.start, s.end], [s.start2, s.end2], [s.start3, s.end3]].forEach(function(p){ if (p[0] || p[1]) bits.push((p[0] || '') + (p[1] ? '–' + p[1] : '')); });
+  return bits.join(' & ');
+}
+function rosterWhenHtml(s){
+  const off = s && (s.dayOff === true || s.dayOff === 'TRUE' || s.dayOff === 'true');
+  if (off) return '<span class="text-amber-300">DAY OFF</span>';
+  return '<span class="text-teal-300 break-words">'+esc(rosterWhenText(s))+'</span>';
+}
 function rosterHeaderKey(h){
   const s = String(h||'').toLowerCase().replace(/[^a-z0-9]/g,'');
   if (/^(name|staff|staffname|employeename|employee)$/.test(s)) return 'name';
   if (/^(department|dept|section)$/.test(s)) return 'department';
   if (/^(date|shiftdate|day)$/.test(s)) return 'date';
-  if (/^(start|starttime|from|begin)$/.test(s)) return 'start';
-  if (/^(end|endtime|to|finish)$/.test(s)) return 'end';
+  if (/^(start|starttime|from|begin|shift1start|shiftstart)$/.test(s)) return 'start';
+  if (/^(end|endtime|to|finish|shift1end|shiftend)$/.test(s)) return 'end';
+  if (/^(start2|shift2start|splitstart|secondstart)$/.test(s)) return 'start2';
+  if (/^(end2|shift2end|splitend|secondend)$/.test(s)) return 'end2';
+  if (/^(start3|shift3start)$/.test(s)) return 'start3';
+  if (/^(end3|shift3end)$/.test(s)) return 'end3';
   if (/^(dayoff|off|rdo|leave)$/.test(s)) return 'dayOff';
   if (/^(role|rolelabel|position)$/.test(s)) return 'roleLabel';
   return '';
@@ -3861,6 +3876,10 @@ function sheetRowsToShifts(aoa, defaultDept){
       }
       let start = map.start!==undefined ? String(row[map.start]||'').trim() : '';
       let end = map.end!==undefined ? String(row[map.end]||'').trim() : '';
+      let start2 = map.start2!==undefined ? String(row[map.start2]||'').trim() : '';
+      let end2 = map.end2!==undefined ? String(row[map.end2]||'').trim() : '';
+      let start3 = map.start3!==undefined ? String(row[map.start3]||'').trim() : '';
+      let end3 = map.end3!==undefined ? String(row[map.end3]||'').trim() : '';
       const dateRaw = map.date!==undefined ? String(row[map.date]||'').trim() : '';
       if (!dayOff && /off|day\s*off/i.test(start+end+dateRaw)) dayOff = true;
       // Excel serial date
@@ -3876,7 +3895,7 @@ function sheetRowsToShifts(aoa, defaultDept){
       shifts.push({
         rawName:name,
         department: map.department!==undefined ? String(row[map.department]||defaultDept||'').trim() : (defaultDept||''),
-        date, start, end, dayOff,
+        date, start, end, start2, end2, start3, end3, dayOff,
         roleLabel: map.roleLabel!==undefined ? String(row[map.roleLabel]||'').trim() : ''
       });
     }
@@ -3909,9 +3928,13 @@ function sheetRowsToShifts(aoa, defaultDept){
           shifts.push({ rawName:name, department:defaultDept||'', date, start:'', end:'', dayOff:true, roleLabel:'' });
           continue;
         }
-        const range = cell.match(/(\d{1,2}:\d{2})\s*[-–to]+\s*(\d{1,2}:\d{2})/i);
-        if (range){
-          shifts.push({ rawName:name, department:defaultDept||'', date, start:range[1], end:range[2], dayOff:false, roleLabel:'' });
+        const re = /(\d{1,2}:\d{2})\s*(?:-|–|to)\s*(\d{1,2}:\d{2})/ig, ranges = [];
+        let rm; while ((rm = re.exec(cell))) ranges.push(rm);
+        if (ranges.length){
+          shifts.push({ rawName:name, department:defaultDept||'', date, start:ranges[0][1], end:ranges[0][2],
+            start2: ranges[1] ? ranges[1][1] : '', end2: ranges[1] ? ranges[1][2] : '',
+            start3: ranges[2] ? ranges[2][1] : '', end3: ranges[2] ? ranges[2][2] : '',
+            dayOff:false, roleLabel:'' });
         }
       }
     }
@@ -3992,7 +4015,7 @@ async function renderDepartmentRoster(){
   people.forEach(p => {
     html += '<div class="glass rounded-xl p-2 text-xs"><p class="font-medium">'+esc(p.name)+'</p>';
     (p.shifts||[]).slice(0,8).forEach(s => {
-      html += '<p class="text-sand-200/60">'+esc(s.date||'')+' · '+(s.dayOff?'DAY OFF':esc(s.start)+'-'+esc(s.end))+'</p>';
+      html += '<p class="text-sand-200/60">'+esc(s.date||'')+' · '+(s.dayOff?'DAY OFF':esc(rosterWhenText(s)))+'</p>';
     });
     html += '</div>';
   });
@@ -5146,9 +5169,9 @@ function isLateWaitingStatus(st){
 }
 // 3.0: boot() is called at the end of assets/v3.js (loaded next) so the 3.0 screens are in place first
 </script>
-<script src="assets/v3.js?v=3.8.2"></script>
-<script src="assets/r360.js?v=3.8.2"></script>
-<script src="assets/r370.js?v=3.8.2"></script>
-<script src="assets/r380.js?v=3.8.2"></script>
+<script src="assets/v3.js?v=3.9.0"></script>
+<script src="assets/r360.js?v=3.9.0"></script>
+<script src="assets/r370.js?v=3.9.0"></script>
+<script src="assets/r380.js?v=3.9.0"></script>
 </body>
 </html>

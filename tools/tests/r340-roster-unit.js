@@ -72,7 +72,7 @@ settings.schedule_link_required = 'false'; // the 3.4.0 lock is tested in its ow
 const T = { super: login('super@x.com', 'pw-Delai'), admin: login('admin@x.com', 'pw-Nicola'), hod: login('hod@x.com', 'pw-Praneel'), ahod: login('ahod@x.com', 'pw-Mere'),
   ana: login('ana@x.com', 'pw-Ana'), sami: login('sami@x.com', 'pw-Sami'), khod: login('khod@x.com', 'pw-Vicky') };
 check('logins work', Object.values(T).every(Boolean), JSON.stringify(T));
-check('APP_VERSION 3.6.0', R('APP_VERSION') === '3.8.1');
+check('APP_VERSION 3.9.0', R('APP_VERSION') === '3.9.0');
 
 // ---------- parsing ----------
 const P = (c) => run('r34ParseCell', c, run('r34Codes'));
@@ -491,6 +491,7 @@ check('approved app leave (annual) → off island', s34isl(null, 'Annual leave')
 check('RELEASED → off island', s34isl({ code: 'RELEASED' }) === 'off');
 settings.meal_roster_block = 'true';
 const s34ana = ctx.findUserByEmail('ana@x.com');
+const r34UserDaysReal = ctx.r34UserDays;
 ctx.r34UserDays = (em) => em === 'ana@x.com' ? { '2026-10-03': { date: '2026-10-03', leaveType: 'Annual leave', code: 'AL' }, '2026-10-04': { date: '2026-10-04', dayOff: true, leaveType: 'Day off', code: 'OFF' } } : {};
 let s34mb = run('s34MealBlock', s34ana, 'dinner', '2026-10-03');
 check('rostered on annual leave → order blocked with the date', s34mb && s34mb.rosteredOff && /rostered off on Sat 3 Oct/.test(s34mb.error), JSON.stringify(s34mb));
@@ -573,6 +574,56 @@ settings.schedule_link_required = 'false';
   check('3.8.0 admin picks a department; team boat move shows', ad.success && ad.data.department === ana.department && ad.data.moves.today.some(m => m.name && /Village/.test(m.boat)), JSON.stringify(ad.data && ad.data.moves));
   check('3.8.0 staff refused dashboard', api('getHodDashboard', { sessionToken: T.ana }).success === false);
 })();
+
+// ---------- 3.9.0 split shifts ----------
+ctx.r34UserDays = r34UserDaysReal; // the meal-block stub above replaces this; split-shift reads use the real resolver
+check('single-shift fingerprint unchanged', run('r34Fp', { start: '07:00', end: '15:00', dayOff: false, code: '', leaveType: '' }) === '07:00|15:00|||');
+check('parse 06:30-10:30 & 17:00-21:00 keeps both segments', (() => { const s = P('06:30-10:30 & 17:00-21:00'); return s.start === '06:30' && s.end === '10:30' && s.start2 === '17:00' && s.end2 === '21:00' && !s.start3; })());
+check('parse 7-3 is still one shift', P('7-3').start === '07:00' && P('7-3').end === '15:00' && !P('7-3').start2);
+check('parse 7-3 & 5pm-9pm', (() => { const s = P('7-3 & 5pm-9pm'); return s.start === '07:00' && s.end === '15:00' && s.start2 === '17:00' && s.end2 === '21:00'; })());
+check('rows layout Shift 2 columns', (() => { const s = run('r34NormRow', { start: '6:30', end: '10:30', start2: '17:00', end2: '21:00' }, run('r34Codes')); return s.start === '06:30' && s.end2 === '21:00' && s.start2 === '17:00'; })());
+check('rows layout without Shift 2 is unchanged', (() => { const s = run('r34NormRow', { start: '7:00', end: '15:30' }, run('r34Codes')); return s.end === '15:30' && !s.start2; })());
+check('legacy collapsed span is read back as both segments', (() => { const s = run('r34SegmentsFromRow', { start: '06:30', end: '21:00', roleLabel: '6:30–10:30, 17:00–21:00' }); return s.length === 2 && s[0][1] === '10:30' && s[1][0] === '17:00' && s[1][1] === '21:00'; })());
+check('a note that is not times is left alone', run('r34SegmentsFromRow', { start: '08:00', end: '16:00', roleLabel: 'supervisor' }).length === 1);
+at('2026-10-02T09:00:00Z');
+T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami');
+const splitWeek = '2026-10-12';
+const splitDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', splitWeek, i));
+const splitRows = [].concat(
+  splitDays.map((date, i) => (i === 0 || i === 6)
+    ? { rawName: 'Sami Lal', department: 'Kitchen', date, dayOff: 'yes' }
+    : { rawName: 'Sami Lal', department: 'Kitchen', date, start: '06:30', end: '10:30', start2: '17:00', end2: '21:00', roleLabel: 'Breakfast / Dinner' }),
+  splitDays.map((date, i) => ({ rawName: 'Vicky Singh', department: 'Kitchen', date, cell: i === 3 ? 'OFF' : '10:00-18:00' }))
+);
+let splitUp = upload(T.khod, 'weekly', splitWeek, 'Kitchen', splitRows);
+check('Kitchen HOD uploads a split-shift week', splitUp.success === true, JSON.stringify(splitUp).slice(0, 240));
+const samiStored = (store['Roster Shifts'] || []).filter(s => s.userEmail === 'sami@x.com' && s.periodKey === splitWeek && s.date === '2026-10-13');
+check('stored row keeps segment 2 (not collapsed to 06:30–21:00)', samiStored.length === 1 && samiStored[0].start === '06:30' && samiStored[0].end === '10:30' && samiStored[0].start2 === '17:00' && samiStored[0].end2 === '21:00', JSON.stringify(samiStored[0]));
+at('2026-10-12T09:00:00Z');
+T.sami = login('sami@x.com', 'pw-Sami');
+const offDay = api('getMyRoster', { sessionToken: T.sami });
+check('report-back uses the first segment', offDay.success && offDay.data.next.onBreak && offDay.data.next.reportBack.startText === '6:30', JSON.stringify(offDay.data && offDay.data.next));
+at('2026-10-13T09:00:00Z');
+T.sami = login('sami@x.com', 'pw-Sami'); T.khod = login('khod@x.com', 'pw-Vicky');
+let samiMy = api('getMyRoster', { sessionToken: T.sami });
+check('My roster shows both halves', samiMy.success && samiMy.data.today.status === 'work' && samiMy.data.today.text === '6:30 – 10:30 & 17:00 – 21:00' && samiMy.data.today.start2 === '17:00' && samiMy.data.today.split === true, JSON.stringify(samiMy.data && samiMy.data.today));
+const team = api('getTeamToday', { sessionToken: T.sami });
+const samiLine = team.success && team.data.shifts.today.find(x => /Sami/.test(x.name));
+const vickyLine = team.success && team.data.shifts.today.find(x => /Vicky/.test(x.name));
+check('staff My team for today shows the split', team.success && team.data.department === 'Kitchen' && samiLine && samiLine.split && samiLine.text === '06:30–10:30 & 17:00–21:00', JSON.stringify(samiLine));
+check('a single shift on the same list is unchanged', vickyLine && !vickyLine.split && vickyLine.text === '10:00–18:00', JSON.stringify(vickyLine));
+check('staff cannot open the HOD dashboard', api('getHodDashboard', { sessionToken: T.sami }).success === false);
+const hodTeam = api('getHodDashboard', { sessionToken: T.khod });
+const hodSami = hodTeam.success && hodTeam.data.shifts.today.find(x => /Sami/.test(x.name));
+check('HOD My team for today shows the split', hodSami && hodSami.text === '06:30–10:30 & 17:00–21:00', JSON.stringify(hodSami));
+const gridWeek = '2026-10-19';
+const gridDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', gridWeek, i));
+const gridSplit = gridDays.map(date => ({ rawName: 'Sami Lal', department: 'Kitchen', date, cell: '06:30-10:30 & 17:00-21:00' }));
+let gridUp = upload(T.khod, 'weekly', gridWeek, 'Kitchen', gridSplit);
+check('grid cell with & stores both segments', gridUp.success && (store['Roster Shifts'] || []).some(s => s.periodKey === gridWeek && s.userEmail === 'sami@x.com' && s.start2 === '17:00' && s.end === '10:30'), JSON.stringify(gridUp).slice(0, 200));
+const beforeSplit = store.Notifications.length;
+let again = upload(T.khod, 'weekly', splitWeek, 'Kitchen', splitRows.slice(0, splitDays.length * 2));
+check('re-upload of the same split does not notify', again.success && store.Notifications.length === beforeSplit, 'notices ' + (store.Notifications.length - beforeSplit));
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

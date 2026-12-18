@@ -22,7 +22,8 @@ var R34 = {
   UNM: 'Roster Unmatched', ALLOW: 'Leave Allowances', REMLOG: 'Roster Reminder Log'
 };
 var R34_SHIFT_HEADERS = ['id', 'uploadId', 'period', 'userEmail', 'userName', 'department', 'date', 'start', 'end', 'dayOff', 'roleLabel',
-  'rawName', 'createdAt', 'kind', 'periodKey', 'code', 'leaveType', 'rosterDept', 'payType', 'position']; // 3.4.1: + pay type / position from the roster block
+  'rawName', 'createdAt', 'kind', 'periodKey', 'code', 'leaveType', 'rosterDept', 'payType', 'position',
+  'start2', 'end2', 'start3', 'end3']; // 3.4.1: + pay type / position. 3.9.0: start/end = segment 1; start2/end2 and start3/end3 = optional split-shift segments (empty on a normal shift)
 var R34_UPLOAD_HEADERS = ['id', 'period', 'department', 'fileName', 'fileType', 'uploadedBy', 'uploadedAt', 'rowCount', 'matchedCount',
   'unmatchedJson', 'notes', 'kind', 'periodKey', 'periodStart', 'periodEnd', 'status', 'layout', 'unmatchedCount', 'changedCount',
   'finalizedAt', 'totalRows', 'chunksDone', 'skippedCount', 'replacedBy'];
@@ -102,7 +103,7 @@ var R34_SETTINGS = {
 /* ---------- schema + settings (idempotent) ---------- */
 function r34Ensure(force) {
   var c = null;
-  try { c = CacheService.getScriptCache(); if (!force && c.get('pcr_r34_schema_4') === '1') return; } catch (e) {}
+  try { c = CacheService.getScriptCache(); if (!force && c.get('pcr_r34_schema_5') === '1') return; } catch (e) {}
   var ss = getSS();
   ensureSheet(ss, R34.SHIFTS, R34_SHIFT_HEADERS);
   ensureSheet(ss, R34.ARCH, R34_SHIFT_HEADERS);
@@ -135,7 +136,11 @@ function r34Ensure(force) {
     setSetting('departments_341', 'added: ' + R34_341_DEPTS.join(', ') + '; removed: ' + R34_REMOVED_DEPTS.join(', '), 'system 3.4.1');
   }
   if (!have.departments_350) r35MoveAdminDept(); // once (3.5.0): − Admin department; Admin / HR rows → Management
-  try { if (c) c.put('pcr_r34_schema_4', '1', 21600); } catch (e2) {}
+  if (!have.split_shift_390) { // once (3.9.0): split-shift columns; drop cached day rows so a stored span is re-read
+    setSetting('split_shift_390', 'start2, end2, start3, end3', 'system 3.9.0');
+    r34Bump();
+  }
+  try { if (c) c.put('pcr_r34_schema_5', '1', 21600); } catch (e2) {}
 }
 /** 3.5.0: remove the "Admin" department (3.4.1) from the list and move every record with department Admin / HR to Management. Idempotent. */
 function r35MoveAdminDept() {
@@ -324,7 +329,95 @@ function r34Time(v) {
   if (h > 24 || mi > 59) return '';
   return pad2(h % 24) + ':' + pad2(mi);
 }
-/** "07:00-15:00", "7-3", "0700-1500", "7am-3pm", "AM 6:00-14:00", "OFF", "AL", "PH" → { start, end, code, dayOff, leaveType, roleLabel, unknown } */
+/** One start/end pair, or null when the cell is not a time range. Bare "7-3" with the end before the start is read as the afternoon. */
+function r34OneRange(s, codes) {
+  var T = '(\\d{1,2}(?:[:.h]\\d{2})?\\s*(?:am|pm|a|p)?|\\d{4})';
+  var re = new RegExp('^(?:([A-Za-z][A-Za-z /]{0,11}?)\\s+)?' + T + '\\s*(?:-|–|—|to)\\s*' + T + '\\s*$', 'i');
+  var m = String(s == null ? '' : s).replace(/\s+/g, ' ').trim().match(re);
+  if (!m) return null;
+  var a = r34Time(m[2]), b = r34Time(m[3]);
+  if (!a || !b) return null;
+  var rawA = String(m[2]).trim(), rawB = String(m[3]).trim();
+  if (/^\d{1,2}$/.test(rawA) && /^\d{1,2}$/.test(rawB) && b < a && Number(rawB) + 12 <= 24) b = r34Time(String(Number(rawB) + 12));
+  var lab = String(m[1] || '').trim(), labUp = r34CodeKey(lab);
+  if (lab && codes && codes[labUp] !== undefined) return { code: true, entry: r34CodeEntry(labUp, codes[labUp]) };
+  return { start: a, end: b, roleLabel: lab };
+}
+/** "06:30-10:30 & 17:00-21:00" / "7-3 / 5-10" / "06:30-10:30, 17:00-21:00" → up to 3 segments, or null. */
+function r34SplitRanges(s, codes) {
+  var src = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  if (!src) return null;
+  var parts = src.split(/\s*(?:&|;|\band\b)\s*/i);
+  if (parts.length < 2) parts = src.split(/\s*\/\s*/);
+  if (parts.length < 2) parts = src.split(/\s*,\s*/);
+  if (parts.length < 2 || parts.length > 4) return null;
+  var segs = [], labs = [];
+  for (var i = 0; i < parts.length; i++) {
+    var one = r34OneRange(parts[i], codes);
+    if (!one || one.code) return null;
+    segs.push([one.start, one.end]);
+    if (one.roleLabel) labs.push(one.roleLabel);
+  }
+  return { segs: segs.slice(0, 3), roleLabel: labs.join(' / ').substring(0, 80) };
+}
+function r34Pair(a, b) {
+  a = r34Time(a); b = r34Time(b);
+  if (!a && !b) return null;
+  return [a, b];
+}
+/** Time ranges left in an older role label ("6:30–10:30, 17:00–21:00") when a split was stored as one outer span. */
+function r34LabelSegments(lab) {
+  var re = /(\d{1,2}(?::\d{2})?)\s*[–—-]\s*(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)/ig;
+  var m, out = [], s = String(lab == null ? '' : lab);
+  while ((m = re.exec(s)) && out.length < 3) {
+    var p = r34Pair(m[1], m[2]);
+    if (p && p[0] && p[1]) out.push(p);
+  }
+  return out.length >= 2 ? out : [];
+}
+/** Segment list for a stored or uploaded row. Columns win; a legacy collapsed span is recovered from the label. */
+function r34SegmentsFromRow(s) {
+  s = s || {};
+  var out = [];
+  [['start', 'end'], ['start2', 'end2'], ['start3', 'end3']].forEach(function (ks) {
+    var p = r34Pair(s[ks[0]], s[ks[1]]);
+    if (p) out.push(p);
+  });
+  if (out.length >= 2) return out.slice(0, 3);
+  var legacy = r34LabelSegments(s.roleLabel || s.role);
+  if (legacy.length >= 2) return legacy;
+  return out.slice(0, 3);
+}
+function r34ApplySegs(e, segs) {
+  segs = (segs || []).slice(0, 3);
+  e.start = segs[0] ? segs[0][0] : '';
+  e.end = segs[0] ? segs[0][1] : '';
+  e.start2 = segs[1] ? segs[1][0] : '';
+  e.end2 = segs[1] ? segs[1][1] : '';
+  e.start3 = segs[2] ? segs[2][0] : '';
+  e.end3 = segs[2] ? segs[2][1] : '';
+  return e;
+}
+function r34RoleClean(lab, segs) {
+  var s = String(lab == null ? '' : lab);
+  if (segs && segs.length >= 2 && r34LabelSegments(s).length >= 2) {
+    s = s.replace(/(\d{1,2}(?::\d{2})?)\s*[–—-]\s*(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)/ig, ' ');
+    s = s.replace(/[·,&/]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  return s.substring(0, 80);
+}
+/** Display text. spaced = schedule style ("6:30 – 10:30 & 17:00 – 21:00"); otherwise "06:30–10:30 & 17:00–21:00". */
+function r34SegText(s, spaced) {
+  var segs = r34SegmentsFromRow(s);
+  if (!segs.length) return '';
+  var dash = spaced ? ' – ' : '–';
+  return segs.map(function (p) {
+    var a = spaced ? r34Clock(p[0]) : (p[0] || '');
+    var b = p[1] ? (spaced ? r34Clock(p[1]) : p[1]) : '';
+    return a + (b ? dash + b : '');
+  }).join(' & ');
+}
+/** "07:00-15:00", "7-3", "0700-1500", "7am-3pm", "AM 6:00-14:00", "06:30-10:30 & 17:00-21:00", "OFF", "AL", "PH" → { start, end, start2?, end2?, code, dayOff, leaveType, roleLabel, unknown } */
 /** Pranav (2 Oct 2026): RELEASE / RELEASED / STAFF RELEASE = the person was let go or left — not leave; a separation marker.
  *  TRAINING (and typos) = a working / training day. ON = a working day of the Stores 12-on / 4-off rotation. SDD: unknown, kept as text. */
 var R34_RELEASE_RE = /^(STAFF )?RELEASED?( FROM DUTY)?$/;
@@ -340,20 +433,10 @@ function r34ParseCell(cell, codes) {
   if (R34_WORK_RE.test(up)) return { start: '', end: '', code: up.substring(0, 16), dayOff: false, leaveType: '', roleLabel: /^ON/.test(up) ? 'On (rotation)' : 'Training', unknown: false };
   var fz = /\d/.test(up.replace(/\(\d+\)$/, '')) ? '' : r34FuzzyCode(up, codes);
   if (fz) { var fe = r34CodeEntry(fz, codes[fz]); fe.code = up.substring(0, 16); return fe; }
-  var T = '(\\d{1,2}(?:[:.h]\\d{2})?\\s*(?:am|pm|a|p)?|\\d{4})';
-  var re = new RegExp('^(?:([A-Za-z][A-Za-z /]{0,11}?)\\s+)?' + T + '\\s*(?:-|–|—|to)\\s*' + T + '$', 'i');
-  var m = s.match(re);
-  if (m) {
-    var a = r34Time(m[2]), b = r34Time(m[3]);
-    if (a && b) {
-      var rawA = String(m[2]).trim(), rawB = String(m[3]).trim();
-      // "7-3" (no minutes, no am/pm): an end before the start is in the afternoon
-      if (/^\d{1,2}$/.test(rawA) && /^\d{1,2}$/.test(rawB) && b < a && Number(rawB) + 12 <= 24) b = r34Time(String(Number(rawB) + 12));
-      var lab = String(m[1] || '').trim(), labUp = r34CodeKey(lab);
-      if (lab && codes[labUp] !== undefined) return r34CodeEntry(labUp, codes[labUp]);
-      return { start: a, end: b, code: '', dayOff: false, leaveType: '', roleLabel: lab, unknown: false };
-    }
-  }
+  var split = r34SplitRanges(s, codes);
+  if (split) return r34ApplySegs({ start: '', end: '', code: '', dayOff: false, leaveType: '', roleLabel: split.roleLabel, unknown: false }, split.segs);
+  var one = r34OneRange(s, codes);
+  if (one) return one.code ? one.entry : { start: one.start, end: one.end, code: '', dayOff: false, leaveType: '', roleLabel: one.roleLabel, unknown: false };
   return { start: '', end: '', code: up.substring(0, 16), dayOff: false, leaveType: '', roleLabel: '', unknown: true };
 }
 function r34CodeEntry(code, typeName) {
@@ -362,16 +445,23 @@ function r34CodeEntry(code, typeName) {
   var isOff = !info || info.dayOff;
   return { start: '', end: '', code: code, dayOff: true, leaveType: isOff ? '' : canon, roleLabel: '', unknown: false };
 }
-/** One uploaded row → normalised entry (rows layout: start/end/dayOff/code; grid layout: cell). */
+/** One uploaded row → normalised entry (rows layout: start/end plus optional start2/end2; grid layout: cell). */
 function r34NormRow(row, codes) {
   var e = null;
   if (row.cell !== undefined && row.cell !== null && String(row.cell).trim() !== '') e = r34ParseCell(row.cell, codes);
   else if (String(row.code || '').trim()) e = r34ParseCell(row.code, codes);
-  if (!e || (e.unknown && (row.start || row.end))) {
+  var colSegs = [];
+  [['start', 'end'], ['start2', 'end2'], ['start3', 'end3']].forEach(function (ks) {
+    if (row[ks[0]] || row[ks[1]]) { var p = r34Pair(row[ks[0]], row[ks[1]]); if (p) colSegs.push(p); }
+  });
+  if (!colSegs.length && row.start && !row.end) {
+    var inline = r34SplitRanges(String(row.start), codes);
+    if (inline) colSegs = inline.segs;
+  }
+  if (!e || (e.unknown && colSegs.length)) {
     var off = row.dayOff === true || /^(true|yes|y|1|off|day ?off|x)$/i.test(String(row.dayOff == null ? '' : row.dayOff).trim());
-    var st = r34Time(row.start), en = r34Time(row.end);
     if (off) e = r34CodeEntry('OFF', codes['OFF'] || 'Day off');
-    else if (st || en) e = { start: st, end: en, code: e ? e.code : '', dayOff: false, leaveType: '', roleLabel: '', unknown: false };
+    else if (colSegs.length) e = r34ApplySegs({ start: '', end: '', code: e ? e.code : '', dayOff: false, leaveType: '', roleLabel: (e && e.roleLabel) || '', unknown: false }, colSegs);
   }
   if (e && row.roleLabel && !e.roleLabel) e.roleLabel = String(row.roleLabel).substring(0, 80);
   return e;
@@ -549,14 +639,16 @@ function rosterUploadChunk(p) {
       var e = r34NormRow(r, codes);
       if (!e) return; // empty cell = nothing rostered that day
       if (e.unknown) unknown[e.code] = (unknown[e.code] || 0) + 1;
-      var shift = { date: date, start: e.start, end: e.end, dayOff: e.dayOff, code: e.code, leaveType: e.leaveType, roleLabel: e.roleLabel };
+      var shift = { date: date, start: e.start || '', end: e.end || '', start2: e.start2 || '', end2: e.end2 || '', start3: e.start3 || '', end3: e.end3 || '',
+        dayOff: e.dayOff, code: e.code, leaveType: e.leaveType, roleLabel: e.roleLabel };
       var pay = String(r.payType || '').replace(/\s+/g, ' ').trim().substring(0, 30), pos = String(r.position || '').replace(/\s+/g, ' ').trim().substring(0, 60); // 3.4.1
       if (pay) shift.payType = pay; if (pos) shift.position = pos;
       var m = r34Match(name, rowDept, mc, r.employeeCode || r.empCode || '');
       if (m.user) {
         people[r34Lower(m.user.email)] = 1;
         out.push({ id: uid('rsh'), uploadId: up.id, period: up.period, userEmail: r34Lower(m.user.email), userName: r34UserName(m.user), department: m.user.department || rowDept,
-          date: date, start: shift.start, end: shift.end, dayOff: shift.dayOff, roleLabel: shift.roleLabel, rawName: name, createdAt: now, kind: kind, periodKey: key,
+          date: date, start: shift.start, end: shift.end, start2: shift.start2, end2: shift.end2, start3: shift.start3, end3: shift.end3,
+          dayOff: shift.dayOff, roleLabel: shift.roleLabel, rawName: name, createdAt: now, kind: kind, periodKey: key,
           code: shift.code, leaveType: shift.leaveType, rosterDept: rowDept, payType: shift.payType || '', position: shift.position || '' });
       } else {
         var gk = r34MapKey(name, rowDept);
@@ -584,12 +676,20 @@ function rosterUploadChunk(p) {
       skipped: skipped.slice(0, 30), skippedCount: skipped.length, unknownCodes: unknown } };
   } finally { lock.releaseLock(); }
 }
-function r34Fp(s) { return [r34Time(s.start) || '', r34Time(s.end) || '', truthy(s.dayOff) ? 'off' : '', String(s.code || '').toUpperCase(), s.leaveType || ''].join('|'); }
+function r34Fp(s) {
+  var segs = r34SegmentsFromRow(s);
+  var a = segs[0] ? (segs[0][0] || '') : (r34Time(s.start) || '');
+  var b = segs[0] ? (segs[0][1] || '') : (r34Time(s.end) || '');
+  var extra = segs.slice(1).map(function (p) { return (p[0] || '') + '-' + (p[1] || ''); }).join('&');
+  var base = [a, b, truthy(s.dayOff) ? 'off' : '', String(s.code || '').toUpperCase(), s.leaveType || ''].join('|');
+  return extra ? base + '|' + extra : base; // a single shift keeps the 3.4 fingerprint, so a re-upload does not look like a change
+}
 function r34EntryText(s) {
   if (!s) return 'no shift';
   if (s.leaveType) return s.leaveType;
   if (truthy(s.dayOff)) return 'day off';
-  if (s.start) return r34Clock(s.start) + (s.end ? '–' + r34Clock(s.end) : '');
+  var txt = r34SegText(s, true);
+  if (txt) return txt;
   return s.code || 'no shift';
 }
 function rosterUploadFinish(p) {
@@ -723,8 +823,11 @@ function r34Index(rows, active, from, to, emailFilter) {
     var em = r34Lower(s.userEmail);
     if (!em || (emailFilter && !emailFilter[em])) return;
     var d = String(s.date).slice(0, 10), k = String(s.kind), pk = r34Pk(s.periodKey);
-    var e = { date: d, start: r34Time(s.start) || String(s.start || ''), end: r34Time(s.end) || String(s.end || ''), dayOff: truthy(s.dayOff), code: String(s.code || ''),
-      leaveType: String(s.leaveType || ''), role: String(s.roleLabel || ''), source: k };
+    var segs = r34SegmentsFromRow(s);
+    var e = { date: d, start: segs[0] ? segs[0][0] : (r34Time(s.start) || String(s.start || '')), end: segs[0] ? segs[0][1] : (r34Time(s.end) || String(s.end || '')),
+      start2: segs[1] ? segs[1][0] : '', end2: segs[1] ? segs[1][1] : '', start3: segs[2] ? segs[2][0] : '', end3: segs[2] ? segs[2][1] : '',
+      dayOff: truthy(s.dayOff), code: String(s.code || ''),
+      leaveType: String(s.leaveType || ''), role: r34RoleClean(s.roleLabel, segs), rosterDept: String(s.rosterDept || s.department || ''), source: k };
     var inR = d >= from && d <= to;
     emails[em] = 1;
     if (k === 'weekly') { (wCover[em] = wCover[em] || {})[pk] = 1; if (inR) (W[em] = W[em] || {})[d] = e; }
@@ -813,13 +916,14 @@ function r34Balances(user, days, app, year, today, allowRows) {
 }
 function r34Out(e, d) {
   if (!e) return { date: d, label: r34Label(d), status: 'unknown', text: 'Not on a roster yet' };
-  var o = { date: d, label: r34Label(d), start: e.start || '', end: e.end || '', code: e.code || '', leaveType: e.leaveType || e.appLeave || '', source: e.source || '', role: e.role || '' };
+  var o = { date: d, label: r34Label(d), start: e.start || '', end: e.end || '', start2: e.start2 || '', end2: e.end2 || '', start3: e.start3 || '', end3: e.end3 || '',
+    split: !!(e.start2 || e.end2 || e.start3 || e.end3), code: e.code || '', leaveType: e.leaveType || e.appLeave || '', source: e.source || '', role: e.role || '' };
   if (e.appLeave && !e.leaveType) { o.status = 'leave'; o.text = e.appLeave + ' (approved)'; }
   else if (e.leaveType) { o.status = 'leave'; o.text = e.leaveType + (e.code ? ' (' + e.code + ')' : ''); }
   else if (truthy(e.dayOff)) { o.status = 'off'; o.text = 'Day off' + (e.code && e.code !== 'OFF' ? ' (' + e.code + ')' : ''); }
   else if (e.none) { o.status = 'off'; o.text = 'No shift'; }
   else if (r34IsReleased(e)) { o.status = 'released'; o.text = 'Released (not rostered)'; }
-  else if (e.start) { o.status = 'work'; o.text = r34Clock(e.start) + (e.end ? ' – ' + r34Clock(e.end) : ''); }
+  else if (e.start || e.start2) { o.status = 'work'; o.text = r34SegText(e, true); }
   else { o.status = 'work'; o.text = e.role || e.code || 'Rostered'; }
   if (e.pendingLeave) o.pending = e.pendingLeave;
   return o;
@@ -946,7 +1050,8 @@ function linkRosterName(p) {
       var kind = String(u.kind), key = r34Pk(u.periodKey);
       r34Json(u.shiftsJson, []).forEach(function (s) {
         (byTab[r34Tab(kind)] = byTab[r34Tab(kind)] || []).push({ id: uid('rsh'), uploadId: u.uploadId, period: up.period, userEmail: r34Lower(target.email), userName: r34UserName(target),
-          department: target.department || dept, date: s.date, start: s.start, end: s.end, dayOff: !!s.dayOff, roleLabel: s.roleLabel || '', rawName: name, createdAt: now,
+          department: target.department || dept, date: s.date, start: s.start, end: s.end, start2: s.start2 || '', end2: s.end2 || '', start3: s.start3 || '', end3: s.end3 || '',
+          dayOff: !!s.dayOff, roleLabel: s.roleLabel || '', rawName: name, createdAt: now,
           kind: kind, periodKey: key, code: s.code || '', leaveType: s.leaveType || '', rosterDept: dept, payType: s.payType || '', position: s.position || '' });
         rowsAdded++;
       });
