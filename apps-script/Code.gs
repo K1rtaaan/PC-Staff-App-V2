@@ -20,7 +20,7 @@
  */
 
 var SHEET_ID = '1ToLFeO3-jL7-7gBQnd-kkSe-1BpLcUxLacDaPW6YidM'; // PCR Staff App V2 (not V1)
-var APP_VERSION = '3.8.1';
+var APP_VERSION = '3.9.0';
 var SUPER_PASS = '2026'; // superadmin code (kept from 2.x — role gates first, code accepted if sent)
 var ADMIN_PASS = '2025'; // admin code (kept from 2.x)
 var SUPERADMIN_EMAIL = 'it@paradisecoveresortfiji.com';
@@ -42,7 +42,7 @@ var FEATURE_DEFAULTS = {
   feature_live_roster: 'false',
   feature_leave_escalation: 'false',
   feature_my_schedule: 'false',
-  feature_schedule_leaders: 'false' // 3.6.0: true = Schedule only for HOD / asst HOD / admin / superadmin
+  feature_schedule_leaders: 'false' // 3.8.3: true = roster change notices and Saturday reminders go to HOD / admin only. Staff still see their own roster on Home and Schedule.
 };
 var LIVE_ROSTER_SHEET_ID = '1n5onxR-Ww-0oDdPWDDUvRWuzKd-UGF51tBERtZfAcZM';
 
@@ -577,6 +577,16 @@ function initializeSheets() {
   markSheetsReady('initializeSheets');
 }
 
+function sheetZone_() {
+  try { var z = getSS().getSpreadsheetTimeZone(); if (z) return z; } catch (e) {}
+  return 'Pacific/Fiji';
+}
+/** yyyy-MM-dd even if formatDate returns a longer datetime (keeps the calendar day in the sheet timezone). */
+function sheetDay_(v, zone) {
+  var formatted = Utilities.formatDate(v, zone || 'Pacific/Fiji', 'yyyy-MM-dd');
+  var m = String(formatted).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? (m[1] + '-' + m[2] + '-' + m[3]) : String(formatted);
+}
 function sheetCellToValue(v, headerName) {
   if (!(v instanceof Date)) return v;
   if (headerName === 'roster') return rosterPatternText(v); // 3.4.0: "24/8" that Sheets turned into a date → show as text again (data untouched)
@@ -585,7 +595,12 @@ function sheetCellToValue(v, headerName) {
   if (utcYear < 1950 || headerName === 'time') {
     return Utilities.formatDate(v, 'UTC', 'HH:mm');
   }
-  if (headerName === 'date' || headerName === 'dueDate' || headerName === 'serviceDate' || headerName === 'startDate' || headerName === 'endDate' || headerName === 'uploadedAt') {
+  // 3.8.3: date-only fields use the spreadsheet timezone. Hard-coding Pacific/Fiji shifted a date-only midnight
+  // onto the previous Fiji day when the live sheet timezone was ahead of Fiji, so "today" never matched the roster.
+  if (headerName === 'date' || headerName === 'dueDate' || headerName === 'serviceDate' || headerName === 'startDate' || headerName === 'endDate' || headerName === 'periodKey' || headerName === 'periodStart' || headerName === 'periodEnd') {
+    return sheetDay_(v, sheetZone_());
+  }
+  if (headerName === 'uploadedAt') {
     return Utilities.formatDate(v, 'Pacific/Fiji', 'yyyy-MM-dd');
   }
   return Utilities.formatDate(v, 'Pacific/Fiji', 'yyyy-MM-dd HH:mm:ss');
@@ -938,7 +953,8 @@ function getAppSettings(p) {
     feature_live_roster: isFeatureEnabled('feature_live_roster'),
     feature_leave_escalation: isFeatureEnabled('feature_leave_escalation'),
     feature_my_schedule: isFeatureEnabled('feature_my_schedule'),
-    feature_schedule_leaders: isFeatureEnabled('feature_schedule_leaders')
+    feature_schedule_leaders: isFeatureEnabled('feature_schedule_leaders'),
+    schedule_link_required: typeof s34LinkRequired === 'function' ? s34LinkRequired() : false
   } } };
 }
 
@@ -949,7 +965,7 @@ function setAppSetting(p) {
   var by = requester.email;
   var key = String(p.key || '').trim();
   if (!key) return { success: false, error: 'key required' };
-  if (key.indexOf('feature_') === 0) {
+  if (key.indexOf('feature_') === 0 || key === 'schedule_link_required') {
     var val = String(p.value === true || p.value === 'true' || p.value === 1 || p.value === '1' ? 'true' : 'false');
     setSetting(key, val, by);
     return getAppSettings(p);
@@ -4245,7 +4261,7 @@ var ROSTER_UPLOAD_HEADERS = [
 ];
 var ROSTER_SHIFT_HEADERS = [
   'id', 'uploadId', 'period', 'userEmail', 'userName', 'department', 'date',
-  'start', 'end', 'dayOff', 'roleLabel', 'rawName', 'createdAt'
+  'start', 'end', 'dayOff', 'roleLabel', 'rawName', 'createdAt', 'start2', 'end2', 'start3', 'end3'
 ];
 var NOTIFICATION_HEADERS = [
   'id', 'userEmail', 'title', 'body', 'kind', 'relatedId', 'read', 'createdAt'
@@ -4529,6 +4545,10 @@ function uploadRosterParsed(p) {
     if (parsedDate) parsedDate = String(parsedDate).substring(0, 10);
     var start = String(row.start || '').trim();
     var end = String(row.end || '').trim();
+    var start2 = String(row.start2 || '').trim();
+    var end2 = String(row.end2 || '').trim();
+    var start3 = String(row.start3 || '').trim();
+    var end3 = String(row.end3 || '').trim();
     var dayOff = row.dayOff === true || row.dayOff === 'TRUE' || row.dayOff === 'true' || row.dayOff === 1 ||
       /^(yes|y|off|day\s*off)$/i.test(String(row.dayOff || ''));
     var roleLabel = String(row.roleLabel || row.role || '').trim();
@@ -4567,6 +4587,10 @@ function uploadRosterParsed(p) {
       date: parsedDate,
       start: start,
       end: end,
+      start2: start2,
+      end2: end2,
+      start3: start3,
+      end3: end3,
       dayOff: dayOff,
       roleLabel: roleLabel,
       rawName: rawName,

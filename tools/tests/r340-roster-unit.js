@@ -72,7 +72,7 @@ settings.schedule_link_required = 'false'; // the 3.4.0 lock is tested in its ow
 const T = { super: login('super@x.com', 'pw-Delai'), admin: login('admin@x.com', 'pw-Nicola'), hod: login('hod@x.com', 'pw-Praneel'), ahod: login('ahod@x.com', 'pw-Mere'),
   ana: login('ana@x.com', 'pw-Ana'), sami: login('sami@x.com', 'pw-Sami'), khod: login('khod@x.com', 'pw-Vicky') };
 check('logins work', Object.values(T).every(Boolean), JSON.stringify(T));
-check('APP_VERSION 3.6.0', R('APP_VERSION') === '3.8.1');
+check('APP_VERSION 3.9.0', R('APP_VERSION') === '3.9.0');
 
 // ---------- parsing ----------
 const P = (c) => run('r34ParseCell', c, run('r34Codes'));
@@ -491,6 +491,7 @@ check('approved app leave (annual) → off island', s34isl(null, 'Annual leave')
 check('RELEASED → off island', s34isl({ code: 'RELEASED' }) === 'off');
 settings.meal_roster_block = 'true';
 const s34ana = ctx.findUserByEmail('ana@x.com');
+const r34UserDaysReal = ctx.r34UserDays;
 ctx.r34UserDays = (em) => em === 'ana@x.com' ? { '2026-10-03': { date: '2026-10-03', leaveType: 'Annual leave', code: 'AL' }, '2026-10-04': { date: '2026-10-04', dayOff: true, leaveType: 'Day off', code: 'OFF' } } : {};
 let s34mb = run('s34MealBlock', s34ana, 'dinner', '2026-10-03');
 check('rostered on annual leave → order blocked with the date', s34mb && s34mb.rosteredOff && /rostered off on Sat 3 Oct/.test(s34mb.error), JSON.stringify(s34mb));
@@ -498,6 +499,7 @@ check('day off → not blocked', run('s34MealBlock', s34ana, 'dinner', '2026-10-
 check('unlinked staff never blocked', run('s34MealBlock', Object.assign({}, s34ana, { employeeCode: '' }), 'dinner', '2026-10-03') === null);
 settings.meal_roster_block = 'false';
 check('setting off → not blocked', run('s34MealBlock', s34ana, 'dinner', '2026-10-03') === null);
+ctx.r34UserDays = r34UserDaysReal;
 settings.meal_roster_block = 'true';
 const s34sp = api('requestSpecialMeal', { sessionToken: T.ana, meal: 'dinner', serviceDate: '2026-10-03', reason: 'Staying on the island' });
 check('special meal request → HOD notified', s34sp.success && store.Notifications.some(n => n.userEmail === 'hod@x.com' && /Special meal/.test(n.title)), JSON.stringify(s34sp));
@@ -572,6 +574,247 @@ settings.schedule_link_required = 'false';
   const ad = api('getHodDashboard', { sessionToken: T.admin, department: ana.department });
   check('3.8.0 admin picks a department; team boat move shows', ad.success && ad.data.department === ana.department && ad.data.moves.today.some(m => m.name && /Village/.test(m.boat)), JSON.stringify(ad.data && ad.data.moves));
   check('3.8.0 staff refused dashboard', api('getHodDashboard', { sessionToken: T.ana }).success === false);
+})();
+
+// ---------- 3.9.0 split shifts ----------
+ctx.r34UserDays = r34UserDaysReal; // the meal-block stub above replaces this; split-shift reads use the real resolver
+check('single-shift fingerprint unchanged', run('r34Fp', { start: '07:00', end: '15:00', dayOff: false, code: '', leaveType: '' }) === '07:00|15:00|||');
+check('parse 06:30-10:30 & 17:00-21:00 keeps both segments', (() => { const s = P('06:30-10:30 & 17:00-21:00'); return s.start === '06:30' && s.end === '10:30' && s.start2 === '17:00' && s.end2 === '21:00' && !s.start3; })());
+check('parse 7-3 is still one shift', P('7-3').start === '07:00' && P('7-3').end === '15:00' && !P('7-3').start2);
+check('parse 7-3 & 5pm-9pm', (() => { const s = P('7-3 & 5pm-9pm'); return s.start === '07:00' && s.end === '15:00' && s.start2 === '17:00' && s.end2 === '21:00'; })());
+check('rows layout Shift 2 columns', (() => { const s = run('r34NormRow', { start: '6:30', end: '10:30', start2: '17:00', end2: '21:00' }, run('r34Codes')); return s.start === '06:30' && s.end2 === '21:00' && s.start2 === '17:00'; })());
+check('rows layout without Shift 2 is unchanged', (() => { const s = run('r34NormRow', { start: '7:00', end: '15:30' }, run('r34Codes')); return s.end === '15:30' && !s.start2; })());
+check('legacy collapsed span is read back as both segments', (() => { const s = run('r34SegmentsFromRow', { start: '06:30', end: '21:00', roleLabel: '6:30–10:30, 17:00–21:00' }); return s.length === 2 && s[0][1] === '10:30' && s[1][0] === '17:00' && s[1][1] === '21:00'; })());
+check('a note that is not times is left alone', run('r34SegmentsFromRow', { start: '08:00', end: '16:00', roleLabel: 'supervisor' }).length === 1);
+at('2026-10-02T09:00:00Z');
+T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami');
+const splitWeek = '2026-10-12';
+const splitDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', splitWeek, i));
+const splitRows = [].concat(
+  splitDays.map((date, i) => (i === 0 || i === 6)
+    ? { rawName: 'Sami Lal', department: 'Kitchen', date, dayOff: 'yes' }
+    : { rawName: 'Sami Lal', department: 'Kitchen', date, start: '06:30', end: '10:30', start2: '17:00', end2: '21:00', roleLabel: 'Breakfast / Dinner' }),
+  splitDays.map((date, i) => ({ rawName: 'Vicky Singh', department: 'Kitchen', date, cell: i === 3 ? 'OFF' : '10:00-18:00' }))
+);
+let splitUp = upload(T.khod, 'weekly', splitWeek, 'Kitchen', splitRows);
+check('Kitchen HOD uploads a split-shift week', splitUp.success === true, JSON.stringify(splitUp).slice(0, 240));
+const samiStored = (store['Roster Shifts'] || []).filter(s => s.userEmail === 'sami@x.com' && s.periodKey === splitWeek && s.date === '2026-10-13');
+check('stored row keeps segment 2 (not collapsed to 06:30–21:00)', samiStored.length === 1 && samiStored[0].start === '06:30' && samiStored[0].end === '10:30' && samiStored[0].start2 === '17:00' && samiStored[0].end2 === '21:00', JSON.stringify(samiStored[0]));
+at('2026-10-12T09:00:00Z');
+T.sami = login('sami@x.com', 'pw-Sami');
+const offDay = api('getMyRoster', { sessionToken: T.sami });
+check('report-back uses the first segment', offDay.success && offDay.data.next.onBreak && offDay.data.next.reportBack.startText === '6:30', JSON.stringify(offDay.data && offDay.data.next));
+at('2026-10-13T09:00:00Z');
+T.sami = login('sami@x.com', 'pw-Sami'); T.khod = login('khod@x.com', 'pw-Vicky');
+let samiMy = api('getMyRoster', { sessionToken: T.sami });
+check('My roster shows both halves', samiMy.success && samiMy.data.today.status === 'work' && samiMy.data.today.text === '6:30 – 10:30 & 17:00 – 21:00' && samiMy.data.today.start2 === '17:00' && samiMy.data.today.split === true, JSON.stringify(samiMy.data && samiMy.data.today));
+const team = api('getTeamToday', { sessionToken: T.sami });
+const samiLine = team.success && team.data.shifts.today.find(x => /Sami/.test(x.name));
+const vickyLine = team.success && team.data.shifts.today.find(x => /Vicky/.test(x.name));
+check('staff My team for today shows the split', team.success && team.data.department === 'Kitchen' && samiLine && samiLine.split && samiLine.text === '06:30–10:30 & 17:00–21:00', JSON.stringify(samiLine));
+check('a single shift on the same list is unchanged', vickyLine && !vickyLine.split && vickyLine.text === '10:00–18:00', JSON.stringify(vickyLine));
+check('staff cannot open the HOD dashboard', api('getHodDashboard', { sessionToken: T.sami }).success === false);
+const hodTeam = api('getHodDashboard', { sessionToken: T.khod });
+const hodSami = hodTeam.success && hodTeam.data.shifts.today.find(x => /Sami/.test(x.name));
+check('HOD My team for today shows the split', hodSami && hodSami.text === '06:30–10:30 & 17:00–21:00', JSON.stringify(hodSami));
+const gridWeek = '2026-10-19';
+const gridDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', gridWeek, i));
+const gridSplit = gridDays.map(date => ({ rawName: 'Sami Lal', department: 'Kitchen', date, cell: '06:30-10:30 & 17:00-21:00' }));
+let gridUp = upload(T.khod, 'weekly', gridWeek, 'Kitchen', gridSplit);
+check('grid cell with & stores both segments', gridUp.success && (store['Roster Shifts'] || []).some(s => s.periodKey === gridWeek && s.userEmail === 'sami@x.com' && s.start2 === '17:00' && s.end === '10:30'), JSON.stringify(gridUp).slice(0, 200));
+const beforeSplit = store.Notifications.length;
+let again = upload(T.khod, 'weekly', splitWeek, 'Kitchen', splitRows.slice(0, splitDays.length * 2));
+check('re-upload of the same split does not notify', again.success && store.Notifications.length === beforeSplit, 'notices ' + (store.Notifications.length - beforeSplit));
+
+// ---- 3.8.3: coerced sheet dates still resolve to Fiji today; unmatched names stay on the team list ----
+(function () {
+  at('2026-12-18T09:00:00Z'); // Fiji wall clock, Friday 18 Dec 2026
+  T.ana = login('ana@x.com', 'pw-Ana'); T.hod = login('hod@x.com', 'pw-Praneel');
+  check('r34DayKey strips apostrophe and time', R("r34DayKey(\"'2026-12-18\")") === '2026-12-18' && R("r34DayKey('2026-12-18 00:00:00')") === '2026-12-18');
+  check('r34PeriodKey weekly datetime is that Monday', R("r34PeriodKey('weekly','2026-12-14 00:00:00')") === '2026-12-14' && R("r34PeriodKey('weekly','2026-12-16')") === '2026-12-14');
+  check('r34PeriodKey monthly date-only stays the month', R("r34PeriodKey('monthly','2026-12-01')") === '2026-12' && R("r34PeriodKey('monthly','2026-12')") === '2026-12');
+  check('sheet date and periodKey stay calendar days', R("sheetCellToValue(new Date('2026-12-18T00:00:00Z'), 'date')") === '2026-12-18' && R("sheetCellToValue(new Date('2026-12-14T00:00:00Z'), 'periodKey')") === '2026-12-14');
+  store['Roster Uploads'] = store['Roster Uploads'] || [];
+  store['Roster Uploads'].push({ id: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', department: 'Housekeeping', status: 'active', uploadedBy: 'hod@x.com', fileName: 'ROSTER W.E. 20 DEC 2026.xlsx' });
+  store['Roster Shifts'] = store['Roster Shifts'] || [];
+  store['Roster Shifts'].push(
+    { id: 'sh383', uploadId: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', userEmail: 'ana@x.com', userName: 'Ana Tuilagi', department: 'Housekeeping', rosterDept: 'Housekeeping', date: "'2026-12-18", start: '07:00', end: '15:00', dayOff: false, code: '', leaveType: '', roleLabel: '' },
+    { id: 'sh383b', uploadId: 'up383', kind: 'weekly', periodKey: "'2026-12-14", userEmail: 'jone@x.com', userName: 'Jone Rabuka', department: 'Housekeeping', rosterDept: 'Housekeeping', date: '2026-12-18 00:00:00', start: '14:00', end: '22:00', dayOff: false }
+  );
+  store['Roster Unmatched'] = store['Roster Unmatched'] || [];
+  store['Roster Unmatched'].push({ id: 'un383', uploadId: 'up383', kind: 'weekly', periodKey: '2026-12-14 00:00:00', rawName: 'New Person', department: 'Housekeeping', status: 'open', shiftsJson: JSON.stringify([{ date: "'2026-12-18", start: '08:00', end: '16:00' }]) });
+  cache = {};
+  const my = api('getMyRoster', { sessionToken: T.ana });
+  check('3.8.3 coerced periodKey + apostrophe date still shows today', my.success && my.data && my.data.today && my.data.today.status === 'work' && my.data.today.source === 'weekly' && /7:00/.test(my.data.today.text || ''), JSON.stringify(my.data && my.data.today));
+  const hd = api('getHodDashboard', { sessionToken: T.hod });
+  const names = (hd.data && hd.data.shifts && hd.data.shifts.today || []).map(x => x.name);
+  check('3.8.3 HOD dashboard includes coerced dates and unmatched names', hd.success && names.some(n => /Ana/.test(n)) && names.some(n => /Jone/.test(n)) && names.some(n => /New Person/.test(n)), JSON.stringify(names));
+  check('3.8.3 team note stays quiet when today has rows', hd.success && !hd.data.rosterNote);
+})();
+
+// ---- 3.9.0: example rows, schedule lock default, confirm preview, copy last week, live status ----
+(function () {
+  at('2026-10-13T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami');
+  const liveTeam = api('getTeamToday', { sessionToken: T.sami });
+  const liveSami = liveTeam.success && liveTeam.data.shifts.today.find(x => /Sami/.test(x.name));
+  check('09:00 Fiji tags the morning half On now', liveSami && liveSami.live === 'now' && liveTeam.data.fijiNow === '09:00', JSON.stringify(liveSami && { live: liveSami.live, now: liveTeam.data.fijiNow }));
+  at('2026-10-13T12:00:00Z');
+  T.sami = login('sami@x.com', 'pw-Sami');
+  const brk = api('getTeamToday', { sessionToken: T.sami });
+  const brkSami = brk.success && brk.data.shifts.today.find(x => /Sami/.test(x.name));
+  check('12:00 Fiji tags a split On break', brkSami && brkSami.live === 'break', JSON.stringify(brkSami && brkSami.live));
+  at('2026-10-13T05:00:00Z');
+  const later = api('getTeamToday', { sessionToken: T.sami });
+  check('05:00 Fiji tags the shift Later', later.success && later.data.shifts.today.find(x => /Sami/.test(x.name) && x.live === 'later'));
+  at('2026-10-13T22:00:00Z');
+  const done = api('getTeamToday', { sessionToken: T.sami });
+  check('22:00 Fiji tags the shift Finished', done.success && done.data.shifts.today.find(x => /Sami/.test(x.name) && x.live === 'finished'));
+
+  at('2026-11-16T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky');
+  const exUp = upload(T.khod, 'weekly', '2026-11-16', 'Kitchen', [
+    { rawName: 'Example Staff (delete row)', department: 'Kitchen', date: '2026-11-16', start: '07:00', end: '15:00' },
+    { rawName: 'Example Staff split (delete row)', department: 'Kitchen', date: '2026-11-16', start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' },
+    { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-16', start: '08:00', end: '16:00' }
+  ]);
+  const skippedWhy = [].concat(...(exUp.chunks || []).map(c => (c.data && c.data.skipped) || [])).map(s => s.why).join(' ');
+  check('upload skips example rows and keeps the real name', exUp.success && exUp.data.people === 1 && /example row/.test(skippedWhy), JSON.stringify({ people: exUp.data && exUp.data.people, why: skippedWhy, err: exUp.error }));
+  check('example names are not stored', !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-16' && /Example Staff/.test(s.rawName || s.userName || '')));
+
+  const prev = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: '2026-11-23', department: 'Kitchen', shifts: JSON.stringify([
+    { rawName: 'Example Staff (delete row)', department: 'Kitchen', date: '2026-11-23', start: '07:00', end: '15:00' },
+    { rawName: 'Nope Person', department: 'Kitchen', date: '2026-11-23', start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' },
+    { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-23', start: '08:00', end: '16:00' }
+  ]) });
+  check('preview counts staff, one split, one unmatched, and skips the example', prev.success && prev.data.staff === 2 && prev.data.split === 1 && prev.data.unmatchedCount === 1 && prev.data.examplesSkipped === 1 && prev.data.unmatched[0].rawName === 'Nope Person' && !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-23'), JSON.stringify(prev.data || prev));
+
+  const copySrc = '2026-11-30';
+  const copyRows = [0, 1].map(i => ({ rawName: 'Sami Lal', department: 'Kitchen', date: run('r34Add', copySrc, i), start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' }));
+  const copyUp = upload(T.khod, 'weekly', copySrc, 'Kitchen', copyRows);
+  const copied = api('previewCopyLastWeek', { sessionToken: T.khod, periodKey: '2026-12-07', department: 'Kitchen' });
+  const copiedSami = copied.success && copied.data.rows.filter(r => r.rawName === 'Sami Lal');
+  check('copy last week shifts dates +7 and keeps both segments', copyUp.success && copied.success && copiedSami.length === 2 && copiedSami[0].date === '2026-12-07' && copiedSami[0].start2 === '17:00' && copiedSami[0].end2 === '21:00' && copied.data.split === 1, JSON.stringify(copied.data && { n: copiedSami && copiedSami.length, d: copiedSami && copiedSami[0], split: copied.data.split, err: copied.error }));
+  check('copy preview does not write the new week', !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-12-07'));
+
+  const anaU = store.Users.find(u => u.email === 'ana@x.com');
+  const prevCode = anaU.employeeCode;
+  anaU.employeeCode = '';
+  delete settings.schedule_link_required;
+  delete settings.schedule_link_relaxed_390;
+  delete cache.pcr_s34_schema_2;
+  at('2026-10-02T09:00:00Z');
+  T.ana = login('ana@x.com', 'pw-Ana');
+  const unlocked = api('getMyRoster', { sessionToken: T.ana });
+  check('no schedule_link_required setting does not lock the roster', unlocked.success && !unlocked.data.locked, JSON.stringify(unlocked.data && unlocked.data.locked));
+  settings.schedule_link_required = 'true';
+  delete settings.schedule_link_relaxed_390;
+  delete cache.pcr_s34_schema_2;
+  const still = api('getMyRoster', { sessionToken: T.ana });
+  check('schedule_link_required true still locks', still.success && still.data.locked === true, JSON.stringify(still.data && still.data.locked));
+  const origSheet = ctx.sheetToObjects;
+  ctx.sheetToObjects = (n) => n === 'App Settings' ? [{ key: 'schedule_link_required', value: 'true', updatedBy: 'system 3.4.0' }] : origSheet(n);
+  settings.schedule_link_required = 'true';
+  delete settings.schedule_link_relaxed_390;
+  run('s34RelaxLinkDefault');
+  check('automatic 3.4.0 lock is turned off once', settings.schedule_link_required === 'false' && settings.schedule_link_relaxed_390 === '1', JSON.stringify(settings.schedule_link_required));
+  ctx.sheetToObjects = (n) => n === 'App Settings' ? [{ key: 'schedule_link_required', value: 'true', updatedBy: 'pranav@resort.com' }] : origSheet(n);
+  settings.schedule_link_required = 'true';
+  settings.schedule_link_relaxed_390 = '';
+  run('s34RelaxLinkDefault');
+  check('a lock turned on by a person stays on', settings.schedule_link_required === 'true');
+  ctx.sheetToObjects = origSheet;
+  anaU.employeeCode = prevCode;
+  settings.schedule_link_required = 'false';
+})();
+
+// ---- 3.9.0: shift swaps, weekly hour warnings, mid-week change highlights ----
+(function () {
+  check('a split day is 8 hours, not the 06:30–21:00 span', run('r34SegHours', { start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' }) === 8);
+  check('an overnight segment counts across midnight', run('r34SegHours', { start: '22:00', end: '06:00' }) === 8);
+  check('a day off adds no hours', run('r34SegHours', { start: '07:00', end: '15:00', dayOff: true }) === 0);
+  const warnWeek = '2026-12-14';
+  const warnDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', warnWeek, i));
+  const warnRows = [].concat(
+    warnDays.map(d => ({ rawName: 'Sami Lal', department: 'Kitchen', date: d, start: '06:00', end: '18:00' })),
+    warnDays.map((d, i) => i === 0
+      ? { rawName: 'Vicky Singh', department: 'Kitchen', date: d, dayOff: 'yes' }
+      : { rawName: 'Vicky Singh', department: 'Kitchen', date: d, start: '08:00', end: '16:00' }),
+    [{ rawName: 'Example Staff (delete row)', department: 'Kitchen', date: warnDays[0], start: '06:00', end: '22:00' }]
+  );
+  at('2026-12-14T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky');
+  const warned = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: warnWeek, department: 'Kitchen', shifts: JSON.stringify(warnRows) });
+  const samiWarn = warned.success && warned.data.warnings.filter(w => w.name === 'Sami Lal');
+  check('preview flags a week over 48 hours with no day off', warned.success && warned.data.hoursMax === 48 && samiWarn.length === 1 && samiWarn[0].hours === 84 && samiWarn[0].daysOff === 0 && samiWarn[0].flags.some(f => /over 48h/.test(f)) && samiWarn[0].flags.some(f => /no day off/.test(f)), JSON.stringify(warned.data && warned.data.warnings));
+  check('48 hours and a day off is not flagged, and the example row is ignored', warned.success && !warned.data.warnings.some(w => w.name === 'Vicky Singh') && warned.data.examplesSkipped === 1);
+  settings.roster_max_week_hours = '40';
+  const tighter = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: warnWeek, department: 'Kitchen', shifts: JSON.stringify(warnRows) });
+  check('the weekly-hours limit is the App Setting', tighter.success && tighter.data.hoursMax === 40 && tighter.data.warnings.some(w => w.name === 'Vicky Singh' && /over 40h/.test(w.flags.join(' '))));
+  settings.roster_max_week_hours = '48';
+
+  const swapWeek = '2027-01-04';
+  const swapDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', swapWeek, i));
+  const swapRows = [].concat(
+    swapDays.map((date, i) => (i === 0 || i === 6)
+      ? { rawName: 'Sami Lal', department: 'Kitchen', date, dayOff: 'yes' }
+      : { rawName: 'Sami Lal', department: 'Kitchen', date, start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' }),
+    swapDays.map((date, i) => ({ rawName: 'Vicky Singh', department: 'Kitchen', date, cell: i === 3 ? 'OFF' : '10:00-18:00' }))
+  );
+  at('2027-01-05T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami'); T.hod = login('hod@x.com', 'pw-Praneel');
+  const swapUp = upload(T.khod, 'weekly', swapWeek, 'Kitchen', swapRows);
+  check('swap week uploaded', swapUp.success === true, JSON.stringify(swapUp).slice(0, 180));
+  const day = '2027-01-05';
+  let ask = api('requestShiftSwap', { sessionToken: T.sami, date: '2026-01-01', partnerEmail: 'khod@x.com' });
+  check('a past day cannot be swapped', ask.success === false && /later day/.test(ask.error));
+  ask = api('requestShiftSwap', { sessionToken: T.sami, date: day, partnerEmail: 'ana@x.com', note: 'please' });
+  check('a swap stays inside the department', ask.success === false && /Kitchen/.test(ask.error || ''));
+  ask = api('requestShiftSwap', { sessionToken: T.sami, date: day, partnerEmail: 'khod@x.com', note: 'dinner service' });
+  check('staff can request a swap with a teammate', ask.success && ask.data.status === 'pending' && /Vicky/.test(ask.data.partnerName), JSON.stringify(ask));
+  const swapId = ask.data && ask.data.id;
+  check('the request is stored', (store['Roster Swap Requests'] || []).some(s => s.id === swapId && s.status === 'pending' && s.note === 'dinner service' && /6:30/.test(s.requesterBefore)));
+  check('a second request for that day is refused', api('requestShiftSwap', { sessionToken: T.sami, date: day, partnerEmail: 'khod@x.com' }).success === false);
+  check('staff cannot approve their own swap', api('decideShiftSwap', { sessionToken: T.sami, id: swapId, decision: 'approve' }).success === false);
+  check('another department cannot approve it', api('decideShiftSwap', { sessionToken: T.hod, id: swapId, decision: 'approve' }).success === false);
+  const dash = api('getHodDashboard', { sessionToken: T.khod });
+  check('the HOD dashboard lists the pending swap', dash.success && (dash.data.swaps || []).some(s => s.id === swapId && /Sami/.test(s.requesterName) && /Vicky/.test(s.partnerName)));
+  const mine = api('getMyRoster', { sessionToken: T.sami });
+  check('My roster shows the pending swap and the teammate list', mine.success && (mine.data.swaps || []).some(s => s.date === day) && (mine.data.partners || []).some(p => p.email === 'khod@x.com') && !(mine.data.partners || []).some(p => p.email === 'ana@x.com'));
+  const yes = api('decideShiftSwap', { sessionToken: T.khod, id: swapId, decision: 'approve' });
+  check('approving swaps both shifts, including the split', yes.success && /6:30 – 10:30 & 17:00 – 21:00 → 10:00 – 18:00/.test(yes.data.requester) && /10:00 – 18:00 → 6:30 – 10:30 & 17:00 – 21:00/.test(yes.data.partner), JSON.stringify(yes.data || yes));
+  const samiRow = (store['Roster Shifts'] || []).filter(s => s.userEmail === 'sami@x.com' && s.date === day && s.periodKey === swapWeek).pop();
+  const vickyRow = (store['Roster Shifts'] || []).filter(s => s.userEmail === 'khod@x.com' && s.date === day && s.periodKey === swapWeek).pop();
+  check('Sami now has Vicky’s single shift', samiRow && samiRow.start === '10:00' && samiRow.end === '18:00' && !samiRow.start2, JSON.stringify(samiRow));
+  check('Vicky now has Sami’s split', vickyRow && vickyRow.start === '06:30' && vickyRow.end === '10:30' && vickyRow.start2 === '17:00' && vickyRow.end2 === '21:00', JSON.stringify(vickyRow));
+  check('both people are told what changed', store.Notifications.some(n => n.userEmail === 'sami@x.com' && n.title === 'Shift updated' && /→/.test(n.body)) && store.Notifications.some(n => n.userEmail === 'khod@x.com' && n.title === 'Shift updated' && /→/.test(n.body)));
+  const afterSwap = api('getMyRoster', { sessionToken: T.sami });
+  const swapCh = afterSwap.success && (afterSwap.data.changes || []).find(c => c.date === day);
+  check('the swapped day shows a shift-updated highlight', swapCh && /6:30/.test(swapCh.before) && /10:00/.test(swapCh.after), JSON.stringify(swapCh));
+  check('dismiss hides that highlight', api('dismissShiftChange', { sessionToken: T.sami, id: swapCh && swapCh.id }).success && !(api('getMyRoster', { sessionToken: T.sami }).data.changes || []).some(c => c.id === (swapCh && swapCh.id)));
+  const offDay = '2027-01-06';
+  const ask2 = api('requestShiftSwap', { sessionToken: T.sami, date: offDay, partnerEmail: 'khod@x.com', note: 'actually no' });
+  check('a second day can be requested', ask2.success === true, JSON.stringify(ask2));
+  const no = api('decideShiftSwap', { sessionToken: T.khod, id: ask2.data && ask2.data.id, decision: 'decline' });
+  check('declining leaves the shifts alone', no.success && no.data.status === 'declined' && (store['Roster Shifts'] || []).some(s => s.userEmail === 'sami@x.com' && s.date === offDay && s.start === '06:30' && s.start2 === '17:00'));
+  check('the requester is told it was declined', store.Notifications.some(n => n.userEmail === 'sami@x.com' && n.title === 'Shift swap declined'));
+
+  const chWeek = '2027-01-11';
+  const chDays = [0, 1, 2, 3, 4, 5, 6].map(i => run('r34Add', chWeek, i));
+  at('2027-01-12T09:00:00Z');
+  T.khod = login('khod@x.com', 'pw-Vicky'); T.sami = login('sami@x.com', 'pw-Sami');
+  const leaders = settings.feature_schedule_leaders;
+  settings.feature_schedule_leaders = 'false';
+  const first = upload(T.khod, 'weekly', chWeek, 'Kitchen', chDays.map(date => ({ rawName: 'Sami Lal', department: 'Kitchen', date, start: '07:00', end: '15:00' })));
+  const beforeNotes = store.Notifications.length;
+  const second = upload(T.khod, 'weekly', chWeek, 'Kitchen', chDays.map(date => ({ rawName: 'Sami Lal', department: 'Kitchen', date, start: date === '2027-01-12' ? '14:00' : '07:00', end: date === '2027-01-12' ? '22:00' : '15:00' })));
+  const note = store.Notifications.slice(beforeNotes).find(n => n.userEmail === 'sami@x.com' && /roster changed/i.test(n.title));
+  check('a mid-week re-upload tells them the old shift and the new one', first.success && second.success && note && /7:00 – 15:00 → 14:00 – 22:00/.test(note.body), JSON.stringify(note));
+  const shown = api('getMyRoster', { sessionToken: T.sami });
+  const ch = shown.success && (shown.data.changes || []).find(c => c.date === '2027-01-12');
+  check('My roster keeps that change until it is dismissed', ch && ch.before === '7:00 – 15:00' && ch.after === '14:00 – 22:00' && shown.data.today.text === '14:00 – 22:00', JSON.stringify(ch || shown.data && shown.data.today));
+  check('only the day that changed is highlighted', shown.success && (shown.data.changes || []).filter(c => c.date >= chWeek && c.date <= '2027-01-17').length === 1);
+  settings.feature_schedule_leaders = leaders;
 })();
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
