@@ -2,6 +2,12 @@
 
 Version **3.9.2** (branch; UI 3.9.2 + API 3.9.2). Revert any item later by asking for its ID (e.g. “revert C7”).
 
+## Live Check-Off (Trial) — side-by-side with the printed sheet (not live)
+
+| ID | Change |
+|----|--------|
+| C222 | **Kitchen Admin › Live Check-Off (Trial).** Chef / kitchen / admin / superadmin can tap plates Served, Undo, or Move to Waitlist, and log walk-in spare plates. Records go on a new **Kitchen Checkoffs** sheet only — Breakfast / Lunch / Dinner Orders columns and the printed kitchen sheet are unchanged. Management Meal Reports add an optional “Kitchen Collection & Waitlist (Trial)” section when that period has check-off rows, and omit it for older periods. Tests: `tools/tests/kitchen-checkoff-unit.js`. Not deployed. |
+
 ## 3.9.2 — Custom Management Meal Reports (branch, not live)
 
 | ID | Change |

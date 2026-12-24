@@ -477,7 +477,8 @@ function mmrBuildReport(kind, now, opts) {
     roster: { staffDays: rosteredStaffDays, uniqueStaff: uniqueRostered, daysCovered: rosteredDates, daysInPeriod: days.length,
       uptakePct: uptake, note: rosterNote, missing: !rosteredDates, partial: rosteredDates > 0 && rosteredDates < days.length },
     ops: { late: late, lateRequests: lateReq, behalf: behalf, cancelled: cancelled, dietNotes: dietNotes,
-      leave: leave, boat: boat, chefFeedback: feedback, chefRatings: ratings, suggestions: suggestions }
+      leave: leave, boat: boat, chefFeedback: feedback, chefRatings: ratings, suggestions: suggestions },
+    kitchenCheckoff: (typeof kcoReportSummary === 'function' ? kcoReportSummary(win, filters) : { hasData: false })
   };
 }
 
@@ -550,6 +551,14 @@ function mmrFormatText(rep) {
   L.push('Boat bookings: ' + rep.ops.boat.bookings + ' (' + rep.ops.boat.seats + ' seats), cancelled ' + rep.ops.boat.cancelled +
     ', resort boat ' + rep.ops.boat.resort);
   L.push('Chef feedback: ' + rep.ops.chefFeedback + ' · dinner ratings: ' + rep.ops.chefRatings + ' · suggestions: ' + rep.ops.suggestions);
+  if (rep.kitchenCheckoff && rep.kitchenCheckoff.hasData) {
+    L.push('');
+    L.push('Kitchen Collection & Waitlist (Trial)');
+    L.push('Ordered: ' + rep.kitchenCheckoff.ordered);
+    L.push('Collected: ' + rep.kitchenCheckoff.collected);
+    L.push('Waitlist / spare plates: ' + rep.kitchenCheckoff.waitlistSpare +
+      ' (released ' + rep.kitchenCheckoff.waitlistReleased + ', walk-in ' + rep.kitchenCheckoff.walkinsServed + ')');
+  }
   L.push('');
   L.push('Vinaka,');
   L.push('PCR Staff App');
@@ -619,6 +628,15 @@ function mmrFormatHtml(rep) {
     row('Boat bookings', rep.ops.boat.bookings + ' (' + rep.ops.boat.seats + ' seats), cancelled ' + rep.ops.boat.cancelled + ', resort boat ' + rep.ops.boat.resort) +
     row('Chef feedback / ratings / suggestions', rep.ops.chefFeedback + ' / ' + rep.ops.chefRatings + ' / ' + rep.ops.suggestions) +
     '</table>' +
+    (rep.kitchenCheckoff && rep.kitchenCheckoff.hasData
+      ? ('<h3 style="font-size:14px;margin:14px 0 6px">Kitchen Collection &amp; Waitlist (Trial)</h3>' +
+        '<table style="border-collapse:collapse;width:100%;font-size:13px">' +
+        row('Ordered', rep.kitchenCheckoff.ordered) +
+        row('Collected', rep.kitchenCheckoff.collected) +
+        row('Waitlist / spare plates', rep.kitchenCheckoff.waitlistSpare +
+          ' (released ' + rep.kitchenCheckoff.waitlistReleased + ', walk-in ' + rep.kitchenCheckoff.walkinsServed + ')') +
+        '</table>')
+      : '') +
     '<p>Vinaka,</p><p>PCR Staff App</p></div>';
 }
 
@@ -651,6 +669,11 @@ function mmrFormatCsv(rep) {
   (rep.byDepartment || []).forEach(function (d) {
     L.push(['department', '', d.department, d.breakfast, d.lunch, d.dinner, d.total].map(cell).join(','));
   });
+  if (rep.kitchenCheckoff && rep.kitchenCheckoff.hasData) {
+    L.push(['kitchen_checkoff', '', 'ordered', '', '', '', rep.kitchenCheckoff.ordered].map(cell).join(','));
+    L.push(['kitchen_checkoff', '', 'collected', '', '', '', rep.kitchenCheckoff.collected].map(cell).join(','));
+    L.push(['kitchen_checkoff', '', 'waitlist_spare', '', '', '', rep.kitchenCheckoff.waitlistSpare].map(cell).join(','));
+  }
   return L.join('\n');
 }
 function mmrSendKind(kind, opts) {

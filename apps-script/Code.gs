@@ -283,6 +283,8 @@ function routeAction(action, p) {
       if (r38res) return r38res;
       var mmrres = typeof routeMealReports === 'function' ? routeMealReports(action, p) : null; // 3.9.1 / 3.9.2 management meal reports
       if (mmrres) return mmrres;
+      var kcores = typeof routeKitchenCheckoff === 'function' ? routeKitchenCheckoff(action, p) : null; // Live Check-Off trial (KitchenCheckoff.gs)
+      if (kcores) return kcores;
       return { success: false, error: 'Unknown action: ' + action };
     }
   }

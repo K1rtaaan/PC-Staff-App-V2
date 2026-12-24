@@ -19,6 +19,7 @@ const SHELL = [
   './assets/r370.js?v=' + VERSION,
   './assets/r380.js?v=' + VERSION,
   './assets/r383.js?v=' + VERSION,
+  './kitchen-checkoff.js?v=' + VERSION,
   './assets/fa/fa-solid-900.woff2',
   './assets/fa/fa-regular-400.woff2',
   './assets/golden-logo.jpg',
