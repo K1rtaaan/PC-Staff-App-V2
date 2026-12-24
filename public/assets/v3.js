@@ -4586,7 +4586,7 @@ function v35AdminGroups(sup){
     (sup ? v3Row(v3Nav('deptadmin'),'fa-people-group','Department','Any department: people, leave, announcements') : '');
   html += g('Role pages', rp);
   html += g('Reports & system', v3Row(v3Nav('adminstatus'),'fa-file-arrow-down','Reports & downloads','Meals, boats, leave, users (CSV)') +
-    v3Row(v3Nav('mealreports'),'fa-envelope-open-text','Management Meal Reports','Recipients · weekly / monthly · send now') +
+    v3Row(v3Nav('mealreports'),'fa-envelope-open-text','Management Meal Reports','Recipients · weekly / monthly · custom dates · send now') +
     v3Row(a31LogNav(sup ? 'super' : 'admin'),'fa-clock-rotate-left','Activity log','Every area · filter by area') +
     v3Row(v3Nav('system'),'fa-gear','System', sup ? 'Alerts, archive, summaries, API · email, features, revert owner…' : 'Alert emails, archive, saved summaries, API health'));
   if (sup && a32Owner()) html += g('Superadmin', v3Row(v3Nav('reports'),'fa-bug','Reports inbox','Problems, change requests, ideas', state._a32RepNew||0));
@@ -4634,7 +4634,7 @@ async function v35RenderSystem(){
   const prov = s.mail_provider === 'brevo' ? 'brevo' : 'mailapp';
   let html = (sup ? v3Back('manage','Manage') : v3Back('adminhub','Admin')) +
     v3Card(v3Title('fa-envelope','Alert emails')+'<p class="text-[11px] text-slate-400">Who gets the app’s alert emails (one per line).</p><button type="button" id="at-alerts" class="w-full rounded-xl py-2.5 text-sm border border-slate-600 text-slate-200">Manage alert emails</button>', 'at-alerts-card')+
-    v3Card(v3Title('fa-envelope-open-text','Management Meal Reports')+'<p class="text-[11px] text-slate-400">Add or remove who receives the weekly and monthly management meal reports (maximum 10 emails). Send a test report from here.</p><button type="button" id="mmr-open" class="w-full rounded-xl py-2.5 text-sm border border-slate-600 text-slate-200">Manage report recipients</button>', 'mmr-sys-card')+
+    v3Card(v3Title('fa-envelope-open-text','Management Meal Reports')+'<p class="text-[11px] text-slate-400">Add or remove who receives the weekly and monthly management meal reports (maximum 10 emails). Generate a custom date-range report with meal, dish and department filters, then send a test report from here.</p><button type="button" id="mmr-open" class="w-full rounded-xl py-2.5 text-sm border border-slate-600 text-slate-200">Manage report recipients</button>', 'mmr-sys-card')+
     '<section class="glass rounded-2xl p-4 space-y-2 min-w-0" id="archive-card">'+v3Title('fa-box-archive','Archive old records')+
       '<p class="text-[11px] text-slate-400">Moves rows older than 60 days from Dinner / Breakfast / Lunch Orders, Boat Bookings and Boat Runs into matching <strong>Archive_</strong> tabs (copy → check → delete). Check the counts first; the real move asks for your '+(sup ? 'superadmin' : 'admin')+' code.</p>'+
       '<div class="flex gap-2 flex-wrap"><button type="button" id="arch-dry" class="rounded-xl px-3 py-2 text-xs border border-slate-600 text-slate-200">Check counts (dry run)</button>'+

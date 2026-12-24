@@ -1,6 +1,12 @@
 # PCR Staff App V2 Polish — Changelog
 
-Version **3.9.1** (branch; UI 3.9.1 + API 3.9.1). Revert any item later by asking for its ID (e.g. “revert C7”).
+Version **3.9.2** (branch; UI 3.9.2 + API 3.9.2). Revert any item later by asking for its ID (e.g. “revert C7”).
+
+## 3.9.2 — Custom Management Meal Reports (branch, not live)
+
+| ID | Change |
+|----|--------|
+| C221 | **Admin › Management Meal Reports › Custom Report.** Admins and superadmins can pick a from/to date (defaults to the last 14 Fiji days, max 366 days, from ≤ to), filter by meal (all / breakfast / lunch / dinner), dinner dish (all items or one or more dishes from the live menu and ordered dishes), and department. **Generate / Preview** shows totals, meals vs rostered staff, filtered item counts, most/least ordered dishes and a daily breakdown. **Print / PDF**, **Download CSV**, and **Send Now** use the same recipient list (max 10) and keep the “Bula,” / “Vinaka,” email wrap. Weekly and monthly reports, default recipients, and automatic sends are unchanged. Tests: `tools/tests/meal-reports-unit.js`. Not deployed. |
 
 ## 3.9.1 — Management Meal Reports (branch, not live)
 

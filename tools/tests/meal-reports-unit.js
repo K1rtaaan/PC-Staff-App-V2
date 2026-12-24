@@ -1,5 +1,6 @@
-// 3.9.1 Management Meal Reports unit tests: recipients (default 3, add/remove, max 10, duplicates, invalid),
-// weekly/monthly windows, dish ranking + test-order exclusion, Bula / Vinaka email wrap.
+// 3.9.2 Management Meal Reports unit tests: recipients (default 3, add/remove, max 10, duplicates, invalid),
+// weekly/monthly windows, dish ranking + test-order exclusion, Bula / Vinaka email wrap,
+// custom date range, meal / dish / department filters, preview, send, admin-only.
 // No network, no real Sheet. Run: node tools/tests/meal-reports-unit.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = require('crypto');
 const root = path.join(__dirname, '..', '..');
@@ -91,6 +92,11 @@ addSheet('Chef Feedback', ['id', 'userEmail', 'userName', 'department', 'kind', 
 ]);
 addSheet('Suggestions', ['id', 'userEmail', 'userName', 'title', 'body', 'status', 'createdAt'], [
   { id: 'sg1', userEmail: 'ana@x.com', userName: 'Ana', title: 'Shade', body: 'Umbrellas', status: 'approved', createdAt: '2026-12-17 12:00 FJT' }
+]);
+addSheet('Dinner Menus', ['id', 'weekday', 'weekdayName', 'itemName', 'sortOrder', 'active', 'updatedAt'], [
+  { id: 'm1', weekday: '1', weekdayName: 'Monday', itemName: 'Chicken Pizza', sortOrder: '1', active: 'TRUE', updatedAt: '' },
+  { id: 'm2', weekday: '1', weekdayName: 'Monday', itemName: 'Lamb Neck Curry', sortOrder: '2', active: 'TRUE', updatedAt: '' },
+  { id: 'm3', weekday: '2', weekdayName: 'Tuesday', itemName: 'Old Inactive Dish', sortOrder: '1', active: 'FALSE', updatedAt: '' }
 ]);
 ['Boat Runs', 'Reminders', 'Alert Emails', 'Verification Codes', 'Dinner Menus', 'Notifications', 'Resort Boat Bookings'].forEach(n => { if (!sheets[n]) addSheet(n, ['id']); });
 
@@ -216,6 +222,55 @@ check('trigger helper installs weekly + monthly handlers', trig.success === true
 
 const fe = fs.readFileSync(path.join(root, 'public', 'assets', 'r383.js'), 'utf8');
 check('Admin UI has add/remove, 10-email cap, send now', /mmr-add/.test(fe) && /mmr-rm/.test(fe) && /10 email/.test(fe) && /Send weekly/.test(fe) && /Send monthly/.test(fe));
+check('Admin UI has Custom Report dates, meal/item/department filters, preview, print, CSV, send',
+  /Custom Report/.test(fe) && /mmr-from/.test(fe) && /mmr-to/.test(fe) && /mmr-meal/.test(fe) && /mmr-item/.test(fe) && /mmr-dept/.test(fe) &&
+  /Generate \/ Preview/.test(fe) && /Print \/ PDF/.test(fe) && /Download CSV/.test(fe) && /Send Now/.test(fe));
+
+// ---- custom date range + filters (3.9.2)
+r = ctx.getManagementMealReports(ADMIN);
+check('status payload lists dishes and departments for the dropdowns', r.success && Array.isArray(r.data.dishes) && r.data.dishes.indexOf('Chicken Pizza') >= 0 && r.data.dishes.indexOf('Lamb Neck Curry') >= 0 && r.data.dishes.indexOf('Old Inactive Dish') < 0 && Array.isArray(r.data.departments) && r.data.departments.length > 0, JSON.stringify({ dishes: r.data && r.data.dishes, departments: r.data && r.data.departments }).slice(0, 300));
+check('default custom range is the last 14 Fiji days', r.data.defaultCustom && r.data.defaultCustom.fromDate === '2026-12-08' && r.data.defaultCustom.toDate === '2026-12-21', JSON.stringify(r.data && r.data.defaultCustom));
+
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: '2026-12-20', toDate: '2026-12-14' }, ADMIN));
+check('custom preview rejects from date after to date', r.success === false && /on or before/i.test(r.error || ''), r.error);
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: '2025-01-01', toDate: '2026-12-31' }, ADMIN));
+check('custom preview rejects a span over 366 days', r.success === false && /366/.test(r.error || ''), r.error);
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: '14-12-2026', toDate: '2026-12-20' }, ADMIN));
+check('custom preview rejects a non ISO date', r.success === false, r.error);
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: '2026-12-14', toDate: '2026-12-20', mealFilter: 'brunch' }, ADMIN));
+check('custom preview rejects an unknown meal filter', r.success === false && /Meal filter/i.test(r.error || ''), r.error);
+
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END }, ADMIN));
+check('admin can preview a custom week with no extra filters', r.success && r.data.kind === 'custom' && r.data.report.meals.dinner === 16 && r.data.report.meals.breakfast === 2, JSON.stringify(r.data && r.data.report && r.data.report.meals));
+check('custom preview email opens with Bula and closes with Vinaka', r.success && /^Bula,/.test(r.data.text) && /Vinaka,/.test(r.data.text) && /Daily breakdown/.test(r.data.text), r.data && r.data.text && r.data.text.slice(0, 80));
+check('custom preview includes CSV daily rows', r.success && /day,2026-12-14/.test(r.data.csv || ''), r.data && r.data.csv && r.data.csv.slice(0, 120));
+
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END, mealFilter: 'breakfast' }, ADMIN));
+check('breakfast meal filter counts only breakfast', r.success && r.data.report.meals.breakfast === 2 && r.data.report.meals.lunch === 0 && r.data.report.meals.dinner === 0, JSON.stringify(r.data && r.data.report && r.data.report.meals));
+
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END, mealFilter: 'dinner', itemFilter: 'Chicken Pizza' }, ADMIN));
+check('dinner dish filter counts only Chicken Pizza', r.success && r.data.report.meals.dinner === 5 && r.data.report.meals.total === 5 && r.data.report.itemCounts.length === 1 && r.data.report.itemCounts[0].item === 'Chicken Pizza' && r.data.report.itemCounts[0].count === 5, JSON.stringify(r.data && r.data.report && { meals: r.data.report.meals, items: r.data.report.itemCounts }));
+check('custom email names the meal and dish filters that were applied', r.success && /Filters: meals dinner · items Chicken Pizza · department all/.test(r.data.text) && /Filters: meals dinner · items Chicken Pizza · department all/.test(r.data.html), r.data && r.data.text && (r.data.text.match(/Filters:.*/) || [])[0]);
+
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END, mealFilter: 'all', itemFilter: ['Chicken Pizza', 'Lamb Neck'] }, ADMIN));
+check('multi dish filter keeps breakfast and lunch and only the chosen dinner dishes', r.success && r.data.report.meals.breakfast === 2 && r.data.report.meals.lunch === 1 && r.data.report.meals.dinner === 7, JSON.stringify(r.data && r.data.report && r.data.report.meals));
+
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END, departmentFilter: 'Housekeeping' }, ADMIN));
+check('department filter keeps only Housekeeping orders', r.success && r.data.report.byDepartment.length === 1 && r.data.report.byDepartment[0].department === 'Housekeeping' && r.data.report.meals.dinner === 5 && r.data.report.meals.total === 7, JSON.stringify(r.data && r.data.report && { meals: r.data.report.meals, dept: r.data.report.byDepartment }));
+
+r = ctx.previewManagementMealReport(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END }, STAFF));
+check('staff cannot preview a custom management meal report', r.success === false);
+r = ctx.sendManagementMealReportNow(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END, mealFilter: 'dinner', itemFilter: 'Chicken Pizza' }, STAFF));
+check('staff cannot send a custom management meal report', r.success === false);
+
+const mailBefore = mail.length;
+r = ctx.sendManagementMealReportNow(Object.assign({ period: 'custom', fromDate: WEEK_START, toDate: WEEK_END, mealFilter: 'dinner', itemFilter: 'Chicken Pizza' }, ADMIN));
+check('admin Send Now custom delivers to the recipient list', r.success && r.data.to === 3 && mail.length === mailBefore + 1, JSON.stringify(r).slice(0, 220));
+check('custom sent mail opens with Bula and closes with Vinaka', mail[mail.length - 1] && /^Bula,/.test(mail[mail.length - 1].body) && /Vinaka,/.test(mail[mail.length - 1].body) && /Chicken Pizza/.test(mail[mail.length - 1].body), mail[mail.length - 1] && String(mail[mail.length - 1].body).slice(0, 80));
+check('custom send still respects the 10-email cap', ctx.mmrGetRecipients().length <= 10);
+
+r = ctx.previewManagementMealReport(Object.assign({ kind: 'weekly' }, ADMIN));
+check('weekly preview still works after custom reports', r.success && r.data.kind === 'weekly' && /weekly management meal report/.test(r.data.text) && /Chicken Pizza — 5/.test(r.data.text));
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
