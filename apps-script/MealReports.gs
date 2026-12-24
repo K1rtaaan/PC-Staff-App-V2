@@ -27,7 +27,10 @@ function mmrDate(v) {
 function mmrEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-function mmrValidEmail(email) { return MMR_EMAIL_RE.test(mmrLower(email)); }
+function mmrValidEmail(email) {
+  if (typeof validateEmailAddress === 'function') return validateEmailAddress(email).ok;
+  return MMR_EMAIL_RE.test(mmrLower(email));
+}
 function mmrFlagOn(key) {
   var v = mmrLower(getSetting(key, 'true') || 'true');
   return v !== 'false' && v !== '0' && v !== 'off' && v !== 'no';
@@ -79,7 +82,10 @@ function mmrValidateNewList(list) {
   for (var i = 0; i < raw.length; i++) {
     var email = mmrLower(typeof raw[i] === 'string' ? raw[i] : (raw[i] && raw[i].email));
     if (!email) continue;
-    if (!mmrValidEmail(email)) return { ok: false, error: 'Enter a valid email address.' };
+    if (!mmrValidEmail(email)) {
+      var why = (typeof validateEmailAddress === 'function' && validateEmailAddress(email).error) || 'Enter a valid email address.';
+      return { ok: false, error: why };
+    }
     if (seen[email]) return { ok: false, error: 'That email is already on the list.' };
     seen[email] = 1;
     cleaned.push(email);
@@ -89,6 +95,7 @@ function mmrValidateNewList(list) {
 }
 
 function mmrIsTestEmail(email) {
+  if (typeof isTestAccount === 'function') return isTestAccount(email);
   email = mmrLower(email);
   if (!email) return false;
   if (email.indexOf('pcrstaffapp') === 0) return true;
@@ -99,6 +106,7 @@ function mmrIsTestEmail(email) {
   return false;
 }
 function mmrTestEmailSet() {
+  if (typeof testAccountEmailSet === 'function') return testAccountEmailSet();
   var set = {};
   try {
     sheetToObjects('Users').forEach(function (u) {
@@ -110,6 +118,7 @@ function mmrTestEmailSet() {
   return set;
 }
 function mmrSkipOrder(o, testSet) {
+  if (typeof orderIsTestAccount === 'function') return orderIsTestAccount(o, testSet);
   var em = mmrLower(o && o.userEmail);
   if (mmrIsTestEmail(em) || (testSet && testSet[em])) return true;
   return false;
@@ -122,7 +131,19 @@ function mmrCounted(meal, o) {
   return st && st !== 'cancelled' && st !== 'rejected' && st !== 'declined' && st !== 'late_pending' && st !== 'special_pending';
 }
 function mmrSafeRows(name) {
-  try { return sheetToObjects(name) || []; } catch (e) { return []; }
+  var live = [];
+  try { live = sheetToObjects(name) || []; } catch (e) { live = []; }
+  if ((name === 'Breakfast Orders' || name === 'Lunch Orders' || name === 'Dinner Orders') && typeof maReadArchiveMealRows === 'function') {
+    try {
+      var archived = maReadArchiveMealRows(name) || [];
+      if (archived.length) {
+        var seen = {};
+        live.forEach(function (o) { if (o && o.id) seen[String(o.id)] = 1; });
+        archived.forEach(function (o) { if (o && o.id && !seen[String(o.id)]) live.push(o); });
+      }
+    } catch (eA) {}
+  }
+  return live;
 }
 
 /** Previous completed Mon–Sun (PCR W.E. Sunday). On Sunday the week still in progress is not used. */
@@ -497,6 +518,7 @@ function mmrFormatText(rep) {
   L.push('');
   L.push('Here is the ' + mmrKindWord(w.kind) + ' management meal report for ' + mmrPeriodLabel(w) + '.');
   if (w.kind === 'custom') L.push('Filters: ' + mmrFilterNote(rep.filters) + '.');
+  if (rep.archiveNote) L.push(rep.archiveNote);
   L.push('');
   L.push('Meals ordered vs staff rostered');
   L.push('Breakfast: ' + rep.meals.breakfast);
@@ -745,7 +767,10 @@ function addManagementMealReportRecipient(p) {
   var u = mmrAdmin(p);
   if (!u) return { success: false, error: 'Admin only' };
   var email = mmrLower(p.email);
-  if (!mmrValidEmail(email)) return { success: false, error: 'Enter a valid email address.' };
+  if (!mmrValidEmail(email)) {
+    var evAdd = typeof validateEmailAddress === 'function' ? validateEmailAddress(p.email) : { error: 'Enter a valid email address.' };
+    return { success: false, error: evAdd.error || 'Enter a valid email address.', suggestion: evAdd.suggestion || '' };
+  }
   var cur = mmrGetRecipients();
   if (cur.indexOf(email) >= 0) return { success: false, error: 'That email is already on the list.' };
   if (cur.length >= MMR_MAX) return { success: false, error: 'You can add up to 10 email addresses only.' };
@@ -773,8 +798,11 @@ function previewManagementMealReport(p) {
   var req = mmrResolveRequest(p);
   if (!req.ok) return { success: false, error: req.error };
   var rep = mmrBuildReport(req.kind, null, req.opts);
+  var archiveNote = '';
+  try { if (typeof maArchiveNoteForRange === 'function') archiveNote = maArchiveNoteForRange(rep.window && rep.window.start); } catch (eN) {}
+  if (archiveNote) rep.archiveNote = archiveNote;
   return { success: true, data: { kind: req.kind, report: rep, text: mmrFormatText(rep), html: mmrFormatHtml(rep),
-    csv: mmrFormatCsv(rep), subject: mmrSubject(rep, true), dishes: mmrAvailableDishes(), departments: mmrAvailableDepartments() } };
+    csv: mmrFormatCsv(rep), subject: mmrSubject(rep, true), dishes: mmrAvailableDishes(), departments: mmrAvailableDepartments(), archiveNote: archiveNote } };
 }
 function sendManagementMealReportNow(p) {
   if (!mmrAdmin(p)) return { success: false, error: 'Admin only' };

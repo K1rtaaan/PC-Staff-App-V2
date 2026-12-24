@@ -72,7 +72,7 @@ settings.schedule_link_required = 'false'; // the 3.4.0 lock is tested in its ow
 const T = { super: login('super@x.com', 'pw-Delai'), admin: login('admin@x.com', 'pw-Nicola'), hod: login('hod@x.com', 'pw-Praneel'), ahod: login('ahod@x.com', 'pw-Mere'),
   ana: login('ana@x.com', 'pw-Ana'), sami: login('sami@x.com', 'pw-Sami'), khod: login('khod@x.com', 'pw-Vicky') };
 check('logins work', Object.values(T).every(Boolean), JSON.stringify(T));
-check('APP_VERSION 3.9.2', R('APP_VERSION') === '3.9.2');
+check('APP_VERSION 3.9.3', R('APP_VERSION') === '3.9.3');
 
 // ---------- parsing ----------
 const P = (c) => run('r34ParseCell', c, run('r34Codes'));
@@ -678,16 +678,24 @@ check('re-upload of the same split does not notify', again.success && store.Noti
     { rawName: 'Example Staff split (delete row)', department: 'Kitchen', date: '2026-11-16', start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' },
     { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-16', start: '08:00', end: '16:00' }
   ]);
-  const skippedWhy = [].concat(...(exUp.chunks || []).map(c => (c.data && c.data.skipped) || [])).map(s => s.why).join(' ');
-  check('upload skips example rows and keeps the real name', exUp.success && exUp.data.people === 1 && /example row/.test(skippedWhy), JSON.stringify({ people: exUp.data && exUp.data.people, why: skippedWhy, err: exUp.error }));
+  check('upload blocks template placeholder names', !exUp.success && /placeholder/i.test(exUp.error || '') && /delete the example rows/i.test(exUp.error || ''), JSON.stringify({ err: exUp.error, ok: exUp.success }));
   check('example names are not stored', !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-16' && /Example Staff/.test(s.rawName || s.userName || '')));
+  const realUp = upload(T.khod, 'weekly', '2026-11-16', 'Kitchen', [
+    { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-16', start: '08:00', end: '16:00' }
+  ]);
+  check('the same week uploads after the example rows are removed', realUp.success && realUp.data.people === 1, JSON.stringify({ people: realUp.data && realUp.data.people, err: realUp.error }));
 
   const prev = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: '2026-11-23', department: 'Kitchen', shifts: JSON.stringify([
     { rawName: 'Example Staff (delete row)', department: 'Kitchen', date: '2026-11-23', start: '07:00', end: '15:00' },
     { rawName: 'Nope Person', department: 'Kitchen', date: '2026-11-23', start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' },
     { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-23', start: '08:00', end: '16:00' }
   ]) });
-  check('preview counts staff, one split, one unmatched, and skips the example', prev.success && prev.data.staff === 2 && prev.data.split === 1 && prev.data.unmatchedCount === 1 && prev.data.examplesSkipped === 1 && prev.data.unmatched[0].rawName === 'Nope Person' && !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-23'), JSON.stringify(prev.data || prev));
+  check('preview blocks a file that still has a template placeholder name', !prev.success && prev.placeholderBlocked && /placeholder/i.test(prev.error || '') && !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-23'), JSON.stringify(prev));
+  const prevOk = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: '2026-11-23', department: 'Kitchen', shifts: JSON.stringify([
+    { rawName: 'Nope Person', department: 'Kitchen', date: '2026-11-23', start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' },
+    { rawName: 'Sami Lal', department: 'Kitchen', date: '2026-11-23', start: '08:00', end: '16:00' }
+  ]) });
+  check('preview counts staff, one split and one unmatched after placeholders are removed', prevOk.success && prevOk.data.staff === 2 && prevOk.data.split === 1 && prevOk.data.unmatchedCount === 1 && prevOk.data.unmatched[0].rawName === 'Nope Person' && !(store['Roster Shifts'] || []).some(s => s.periodKey === '2026-11-23'), JSON.stringify(prevOk.data || prevOk));
 
   const copySrc = '2026-11-30';
   const copyRows = [0, 1].map(i => ({ rawName: 'Sami Lal', department: 'Kitchen', date: run('r34Add', copySrc, i), start: '06:30', end: '10:30', start2: '17:00', end2: '21:00' }));
@@ -739,15 +747,16 @@ check('re-upload of the same split does not notify', again.success && store.Noti
     warnDays.map(d => ({ rawName: 'Sami Lal', department: 'Kitchen', date: d, start: '06:00', end: '18:00' })),
     warnDays.map((d, i) => i === 0
       ? { rawName: 'Vicky Singh', department: 'Kitchen', date: d, dayOff: 'yes' }
-      : { rawName: 'Vicky Singh', department: 'Kitchen', date: d, start: '08:00', end: '16:00' }),
-    [{ rawName: 'Example Staff (delete row)', department: 'Kitchen', date: warnDays[0], start: '06:00', end: '22:00' }]
+      : { rawName: 'Vicky Singh', department: 'Kitchen', date: d, start: '08:00', end: '16:00' })
   );
   at('2026-12-14T09:00:00Z');
   T.khod = login('khod@x.com', 'pw-Vicky');
   const warned = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: warnWeek, department: 'Kitchen', shifts: JSON.stringify(warnRows) });
   const samiWarn = warned.success && warned.data.warnings.filter(w => w.name === 'Sami Lal');
   check('preview flags a week over 48 hours with no day off', warned.success && warned.data.hoursMax === 48 && samiWarn.length === 1 && samiWarn[0].hours === 84 && samiWarn[0].daysOff === 0 && samiWarn[0].flags.some(f => /over 48h/.test(f)) && samiWarn[0].flags.some(f => /no day off/.test(f)), JSON.stringify(warned.data && warned.data.warnings));
-  check('48 hours and a day off is not flagged, and the example row is ignored', warned.success && !warned.data.warnings.some(w => w.name === 'Vicky Singh') && warned.data.examplesSkipped === 1);
+  check('48 hours and a day off is not flagged', warned.success && !warned.data.warnings.some(w => w.name === 'Vicky Singh'));
+  const warnedPh = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: warnWeek, department: 'Kitchen', shifts: JSON.stringify(warnRows.concat([{ rawName: 'Example Staff (delete row)', department: 'Kitchen', date: warnDays[0], start: '06:00', end: '22:00' }])) });
+  check('preview blocks an example row instead of ignoring it', !warnedPh.success && warnedPh.placeholderBlocked && /Example Staff/.test(warnedPh.error || ''), JSON.stringify(warnedPh));
   settings.roster_max_week_hours = '40';
   const tighter = api('previewRosterUpload', { sessionToken: T.khod, kind: 'weekly', periodKey: warnWeek, department: 'Kitchen', shifts: JSON.stringify(warnRows) });
   check('the weekly-hours limit is the App Setting', tighter.success && tighter.data.hoursMax === 40 && tighter.data.warnings.some(w => w.name === 'Vicky Singh' && /over 40h/.test(w.flags.join(' '))));

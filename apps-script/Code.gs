@@ -20,7 +20,7 @@
  */
 
 var SHEET_ID = '1ToLFeO3-jL7-7gBQnd-kkSe-1BpLcUxLacDaPW6YidM'; // PCR Staff App V2 (not V1)
-var APP_VERSION = '3.9.2';
+var APP_VERSION = '3.9.3';
 var SUPER_PASS = '2026'; // superadmin code (kept from 2.x — role gates first, code accepted if sent)
 var ADMIN_PASS = '2025'; // admin code (kept from 2.x)
 var SUPERADMIN_EMAIL = 'it@paradisecoveresortfiji.com';
@@ -283,6 +283,10 @@ function routeAction(action, p) {
       if (r38res) return r38res;
       var mmrres = typeof routeMealReports === 'function' ? routeMealReports(action, p) : null; // 3.9.1 / 3.9.2 management meal reports
       if (mmrres) return mmrres;
+      var mares = typeof routeMealArchive === 'function' ? routeMealArchive(action, p) : null; // 3.9.3 90-day meal archive
+      if (mares) return mares;
+      var o393 = typeof routeOps393 === 'function' ? routeOps393(action, p) : null; // 3.9.3 email / test accounts / HOD reminders
+      if (o393) return o393;
       return { success: false, error: 'Unknown action: ' + action };
     }
   }
@@ -513,7 +517,7 @@ function initializeSheets() {
   var ss = getSS();
   ensureSheet(ss, 'Users', [
     'id', 'email', 'password', 'firstName', 'lastName', 'preferredName', 'department', 'contact',
-    'role', 'permissions', 'roster', 'village', 'active', 'createdAt', 'verified', 'photoUrl'
+    'role', 'permissions', 'roster', 'village', 'active', 'createdAt', 'verified', 'photoUrl', 'isTest'
   ]);
   ensureSheet(ss, 'App Settings', ['key', 'value', 'updatedAt', 'updatedBy']);
   ensureFeatureDefaults();
@@ -1259,7 +1263,8 @@ function publicUser(u) {
     // 3.0.0 role model: roles list + the More-tab buttons they add
     roles: userRoles(u),
     roleButtons: roleButtons(userRoles(u)),
-    isSuper: isSuperPerm(u)
+    isSuper: isSuperPerm(u),
+    isTest: typeof isTestAccount === 'function' ? isTestAccount(u) : false
   };
 }
 
@@ -1353,6 +1358,11 @@ function register(p) {
   var lastName = String(p.lastName || '').trim();
   var department = String(p.department || '').trim();
   if (!email || !password) return { success: false, error: 'Email and password required' };
+  if (typeof validateEmailAddress === 'function') {
+    var ev = validateEmailAddress(p.email);
+    if (!ev.ok) return { success: false, error: ev.error, suggestion: ev.suggestion || '' };
+    email = ev.email;
+  }
   if (!firstName || !lastName) return { success: false, error: 'First and last name required (must match department roster — no nicknames)' };
   if (!department) return { success: false, error: 'Department is required' };
 
@@ -1705,6 +1715,11 @@ function addUser(p) {
 
   var email = String(p.email || '').trim().toLowerCase();
   if (!email || !p.password) return { success: false, error: 'Email and password required' };
+  if (typeof validateEmailAddress === 'function') {
+    var evAdd = validateEmailAddress(p.email);
+    if (!evAdd.ok) return { success: false, error: evAdd.error, suggestion: evAdd.suggestion || '' };
+    email = evAdd.email;
+  }
   if (findUserByEmail(email)) return { success: false, error: 'User already exists' };
 
   if (requester && isHodPerm(requester) && !isAdminPerm(requester)) {
@@ -1751,9 +1766,11 @@ function addUser(p) {
     active: active,
     createdAt: nowIso(),
     verified: verified || !isPcr,
-    deptStatus: 'approved' // 3.0: added by admin / HOD = already in the department
+    deptStatus: 'approved', // 3.0: added by admin / HOD = already in the department
+    isTest: (p.isTest === true || p.isTest === 'true' || p.isTest === 'TRUE') ? 'TRUE' : 'FALSE'
   };
-  appendRow('Users', row, ['id', 'email', 'password', 'firstName', 'lastName', 'department', 'contact', 'role', 'permissions', 'roster', 'village', 'active', 'createdAt', 'verified', 'deptStatus']);
+  try { ensureColumns(getSS().getSheetByName('Users'), ['isTest']); } catch (eIs) {}
+  appendRow('Users', row, ['id', 'email', 'password', 'firstName', 'lastName', 'department', 'contact', 'role', 'permissions', 'roster', 'village', 'active', 'createdAt', 'verified', 'deptStatus', 'isTest']);
   return { success: true, data: { user: publicUser(row) } };
 }
 
@@ -1853,8 +1870,24 @@ function updateUser(p) {
     }
     if (p.active !== undefined) patch.active = p.active === true || p.active === 'true' || p.active === 'TRUE';
     if (p.password) patch.password = pwHash(p.password);
+    if (p.isTest !== undefined && isAdminPerm(requester)) {
+      try { ensureColumns(getSS().getSheetByName('Users'), ['isTest']); } catch (eT) {}
+      patch.isTest = (p.isTest === true || p.isTest === 'true' || p.isTest === 'TRUE' || p.isTest === 1 || p.isTest === '1') ? 'TRUE' : 'FALSE';
+    }
+    if (p.email !== undefined && String(p.email).trim() && String(p.email).trim().toLowerCase() !== targetEmail) {
+      if (typeof validateEmailAddress === 'function') {
+        var evUp = validateEmailAddress(p.email);
+        if (!evUp.ok) return { success: false, error: evUp.error, suggestion: evUp.suggestion || '' };
+      }
+    }
   } else if (selfUpdate && p.password) {
     patch.password = pwHash(p.password);
+  }
+  if (selfUpdate && p.email !== undefined && String(p.email).trim() && String(p.email).trim().toLowerCase() !== targetEmail) {
+    if (typeof validateEmailAddress === 'function') {
+      var evSelf = validateEmailAddress(p.email);
+      if (!evSelf.ok) return { success: false, error: evSelf.error, suggestion: evSelf.suggestion || '' };
+    }
   }
 
   var updated = updateRowById('Users', u.id, patch);
@@ -1883,6 +1916,11 @@ function importUsersCSV(p) {
     if (!email || !password) {
       skipped.push({ line: idx + 1, reason: 'missing email/password' });
       return;
+    }
+    if (typeof validateEmailAddress === 'function') {
+      var evCsv = validateEmailAddress(parts[0]);
+      if (!evCsv.ok) { skipped.push({ line: idx + 1, reason: evCsv.error }); return; }
+      email = evCsv.email;
     }
     if (findUserByEmail(email)) {
       skipped.push({ line: idx + 1, email: email, reason: 'exists' });
@@ -2792,11 +2830,13 @@ function kitchenNoteEntries(meal, orders, nameMap) {
   return out;
 }
 
-function buildPrepPayload(serviceDate, nameMap) {
+function buildPrepPayload(serviceDate, nameMap, req) {
   var orders = sheetToObjects('Dinner Orders').filter(function (o) {
     return String(o.serviceDate).indexOf(serviceDate) === 0 &&
       o.status !== 'cancelled' && o.status !== 'rejected' && o.status !== 'special_pending';
   });
+  var kitFilt = typeof filterKitchenOrders === 'function' ? filterKitchenOrders(orders, req || {}) : { orders: orders, hiddenTest: 0, includeTest: false };
+  orders = kitFilt.orders;
   nameMap = nameMap || preferredNameMap();
   decorateOrderNotes(orders, nameMap);
   var tally = {};
@@ -2840,7 +2880,9 @@ function buildPrepPayload(serviceDate, nameMap) {
     approved: approvedN,
     late: lateN,
     specialNotes: kitchenNoteEntries('dinner', orders, nameMap),
-    orders: orders
+    orders: orders,
+    hiddenTest: kitFilt.hiddenTest || 0,
+    includeTest: !!kitFilt.includeTest
   });
 }
 
@@ -2862,7 +2904,7 @@ function getDinnerPrepList(p) {
   processDinnerWorkflow(p);
   var info = dinnerCutoffInfo();
   var serviceDate = p.serviceDate || info.serviceDate;
-  var payload = buildPrepPayload(serviceDate);
+  var payload = buildPrepPayload(serviceDate, null, p);
   var snaps = sheetToObjects('Dinner Prep Snapshots').filter(function (s) {
     return String(s.serviceDate).indexOf(serviceDate) === 0;
   });
@@ -2912,6 +2954,11 @@ function mealRangeStats(daysBack) {
   var dinners = sheetToObjects('Dinner Orders');
   var lunches = sheetToObjects('Lunch Orders');
   var breakfasts = sheetToObjects('Breakfast Orders');
+  if (typeof filterKitchenOrders === 'function') {
+    dinners = filterKitchenOrders(dinners, {}).orders;
+    lunches = filterKitchenOrders(lunches, {}).orders;
+    breakfasts = filterKitchenOrders(breakfasts, {}).orders;
+  }
   var boatBookings = sheetToObjects('Boat Bookings');
   var byDay = [];
   var totals = { breakfast: 0, lunch: 0, dinner: 0 };
@@ -3051,6 +3098,8 @@ function getBreakfastOrderSheet(p) {
   var orders = sheetToObjects('Breakfast Orders').filter(function (o) {
     return String(o.serviceDate).indexOf(serviceDate) === 0 && o.status !== 'cancelled';
   });
+  var kitFiltB = typeof filterKitchenOrders === 'function' ? filterKitchenOrders(orders, p) : { orders: orders, hiddenTest: 0, includeTest: false };
+  orders = kitFiltB.orders;
   var nameMap = preferredNameMap();
   decorateOrderNotes(orders, nameMap);
   return {
@@ -3058,6 +3107,8 @@ function getBreakfastOrderSheet(p) {
     data: {
       serviceDate: serviceDate,
       totalCounted: orders.filter(countsInBreakfastTotal).length,
+      hiddenTest: kitFiltB.hiddenTest || 0,
+      includeTest: !!kitFiltB.includeTest,
       orders: orders.map(function (o) {
         return {
           id: o.id,
@@ -3085,6 +3136,8 @@ function getLunchOrderSheet(p) {
   var orders = sheetToObjects('Lunch Orders').filter(function (o) {
     return String(o.serviceDate).indexOf(serviceDate) === 0 && countedMealStatus(o.status); // 3.0: pending late/special requests are not on the list
   });
+  var kitFiltL = typeof filterKitchenOrders === 'function' ? filterKitchenOrders(orders, p) : { orders: orders, hiddenTest: 0, includeTest: false };
+  orders = kitFiltL.orders;
   var nameMap = preferredNameMap();
   decorateOrderNotes(orders, nameMap);
   return {
@@ -3092,6 +3145,8 @@ function getLunchOrderSheet(p) {
     data: {
       serviceDate: serviceDate,
       totalCounted: orders.length,
+      hiddenTest: kitFiltL.hiddenTest || 0,
+      includeTest: !!kitFiltL.includeTest,
       orders: orders.map(function (o) {
         return {
           id: o.id,
@@ -3619,6 +3674,11 @@ function getKitchenDashboard(p) {
   var breakfastsAll = sheetToObjects('Breakfast Orders').filter(function (o) {
     return String(o.serviceDate).indexOf(breakfastDate) === 0 && o.status !== 'cancelled';
   });
+  if (typeof filterKitchenOrders === 'function') {
+    dinners = filterKitchenOrders(dinners, p).orders;
+    lunches = filterKitchenOrders(lunches, p).orders;
+    breakfastsAll = filterKitchenOrders(breakfastsAll, p).orders;
+  }
   var kNameMap = preferredNameMap();
   decorateOrderNotes(dinners, kNameMap);
   decorateOrderNotes(lunches, kNameMap);
@@ -4447,6 +4507,10 @@ function uploadRosterParsed(p) {
   if (isNaN(totalChunks) || totalChunks < 1) totalChunks = 1;
   var isFinal = chunkIndex >= totalChunks - 1 || p.isFinal === true || String(p.isFinal) === 'true';
   var shiftsIn = parseShiftsJsonParam(p.shiftsJson);
+  if (typeof blockRosterPlaceholders === 'function') {
+    var phBlock = blockRosterPlaceholders(shiftsIn);
+    if (phBlock) return phBlock;
+  }
   var fileName = String(p.fileName || 'roster.csv');
   var fileType = String(p.fileType || '').toLowerCase();
   if (!fileType) {

@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" href="assets/golden-logo.jpg"/>
 <link rel="apple-touch-icon" href="assets/golden-logo.jpg"/>
-<link rel="stylesheet" href="assets/fa/fa.css?v=3.9.2"/>
+<link rel="stylesheet" href="assets/fa/fa.css?v=3.9.3"/>
 <style>
 :root {
   color-scheme: dark;
@@ -213,7 +213,7 @@ button:not(:disabled):active, .ui-btn:not(:disabled):active, .quick-tile:active,
 @media print{.pcr-credit-wrap{display:none}}
 </style>
 <!-- 2.10.0: self-hosted purged Tailwind (tools/ builds it); loaded after the inline styles like the old CDN -->
-<link rel="stylesheet" href="assets/app.css?v=3.9.2"/>
+<link rel="stylesheet" href="assets/app.css?v=3.9.3"/>
 </head>
 <body class="text-slate-100 antialiased">
 
@@ -221,7 +221,49 @@ button:not(:disabled):active, .ui-btn:not(:disabled):active, .quick-tile:active,
 <script>
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzZFZhIgebzM8tegKAmE6ia6hoUD_eyrVBfYUmPS1jW60uV3NSyIkJLq7iZYIrdNi8/exec';
 const API_URL = SCRIPT_URL;
-const APP_VERSION = '3.9.2';
+const APP_VERSION = '3.9.3';
+const PCR_EMAIL_TYPOS = { 'gmail.con':'gmail.com','gmial.com':'gmail.com','gamil.com':'gmail.com','gmai.com':'gmail.com','gnail.com':'gmail.com','gmail.co':'gmail.com','gmail.cm':'gmail.com','yahoo.con':'yahoo.com','yaho.com':'yahoo.com','yahooo.com':'yahoo.com','hotmail.con':'hotmail.com','hotmial.com':'hotmail.com','hotmal.com':'hotmail.com','outlook.con':'outlook.com','outlok.com':'outlook.com','paradisecoveresortfiji.con':'paradisecoveresortfiji.com','paradisecoveresort.con':'paradisecoveresort.com','paradisecoveresortfiji.co':'paradisecoveresortfiji.com' };
+function validateEmailAddress(raw){
+  const original = String(raw == null ? '' : raw);
+  if (!original.trim()) return { ok:false, email:'', error:'Enter an email address.' };
+  if (/\s/.test(original)) return { ok:false, email:original.trim(), error:'Email addresses cannot contain spaces.' };
+  const email = original.trim().toLowerCase();
+  if (email.indexOf('..') >= 0) return { ok:false, email, error:'Email addresses cannot contain two dots in a row.' };
+  if ((email.match(/@/g) || []).length !== 1) return { ok:false, email, error:'Enter a valid email address with one @.' };
+  const parts = email.split('@'), local = parts[0] || '', domain = parts[1] || '';
+  if (!local || !domain) return { ok:false, email, error:'Enter a valid email address.' };
+  if (local.charAt(0) === '.' || local.charAt(local.length - 1) === '.') return { ok:false, email, error:'The name before @ cannot start or end with a dot.' };
+  if (domain.indexOf('.') < 0) return { ok:false, email, error:'This email is missing the ending, such as .com. Did you mean '+email+'.com?', suggestion: email+'.com' };
+  const labels = domain.split('.'), tld = labels[labels.length - 1] || '';
+  if (!/^[a-z]{2,24}$/.test(tld)) return { ok:false, email, error:'The email ending looks incomplete. Use a real ending such as .com or .fj.' };
+  if (/[^a-z0-9._%+\-]/.test(local) || /[^a-z0-9.\-]/.test(domain)) return { ok:false, email, error:'This email contains a character that is not allowed.' };
+  if (PCR_EMAIL_TYPOS[domain]) { const fixed = local+'@'+PCR_EMAIL_TYPOS[domain]; return { ok:false, email, error:'That domain looks mistyped. Did you mean '+fixed+'?', suggestion: fixed }; }
+  if (!/^[a-z0-9](?:[a-z0-9._%+\-]*[a-z0-9])?@[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)+$/.test(email)) return { ok:false, email, error:'Enter a valid email address.' };
+  return { ok:true, email, error:'', suggestion:'' };
+}
+function isTestAccount(userOrEmail, maybeUser){
+  const user = maybeUser || (userOrEmail && typeof userOrEmail === 'object' ? userOrEmail : null);
+  const email = String((user && user.email) || (typeof userOrEmail === 'string' ? userOrEmail : '') || '').trim().toLowerCase();
+  if (user && (user.isTest === true || String(user.isTest).toUpperCase() === 'TRUE')) return true;
+  if (!email) return false;
+  if (email.indexOf('pcrstaffapp') === 0 || /\+t-/.test(email) || email.indexOf('test@') === 0) return true;
+  const local = email.split('@')[0] || '';
+  if (/(^|[.+_-])test([.+_-]|$)/.test(local)) return true;
+  if (user) {
+    const name = ((user.firstName||'')+' '+(user.lastName||'')+' '+(user.preferredName||'')+' '+(user.userName||'')).replace(/\s+/g,' ').trim();
+    if (/\btest\b/i.test(name)) return true;
+  }
+  return false;
+}
+function demoFilterTestOrders(db, orders, includeTest){
+  const users = {};
+  (db.users||[]).forEach(u => { users[String(u.email||'').toLowerCase()] = u; });
+  return (orders||[]).filter(o => {
+    const em = String(o.userEmail||'').toLowerCase();
+    const test = isTestAccount(em, users[em]) || /\btest\b/i.test(String(o.userName||''));
+    return includeTest || !test;
+  });
+}
 const PCR_DEPARTMENTS = ['F&B','Bar','Kitchen','Boatman','Porters','Kids Club','BR Kitchen','Donu Kitchen','Housekeeping','Grounds','Spa','Maintenance','Diveshop','Activities','Security','Management','IT/Office','Front Office','Stores','Medical','Other']; // 3.4.1: + Medical · 3.5.0: no "Admin" department (a role only) — listing "HR" → Management; "Construction" = Maintenance
 /* 3.4.0: the server's department list (App Setting "departments") wins; merged in place (never removes/renames), cached for the sign-up form */
 const PCR_REMOVED_DEPTS = ['band','naisoso']; // 3.4.1 (Pranav): not app departments
@@ -1315,7 +1357,8 @@ function publicUser(u){
     department:u.department||'', contact:u.contact||'', role:role, permissions:perms, permissionsRaw:perms.join(','),
     roster:u.roster||'', village:u.village||'', active:!!u.active, verified:!!u.verified,
     photoUrl: u.photoUrl || localPhoto(u.email) || '',
-    needsProfile: !(u.firstName && u.lastName && u.department) };
+    needsProfile: !(u.firstName && u.lastName && u.department),
+    isTest: typeof isTestAccount === 'function' ? isTestAccount(u) : !!(u.isTest === true || String(u.isTest).toUpperCase() === 'TRUE') };
 }
 function photoKey(email){ return 'pcr_v2_photo_' + String(email||'').toLowerCase(); }
 function localPhoto(email){ try { return localStorage.getItem(photoKey(email)) || ''; } catch(e){ return ''; } }
@@ -1482,7 +1525,8 @@ function demoDecorate(db, orders, nameMap){
   });
 }
 function demoBuildPrep(db, serviceDate){
-  const orders = demoDecorate(db, (db.dinnerOrders||[]).filter(o=>o.serviceDate===serviceDate && o.status!=='cancelled' && o.status!=='rejected'));
+  const includeTest = !!(state && state.kitIncludeTest);
+  const orders = demoDecorate(db, demoFilterTestOrders(db, (db.dinnerOrders||[]).filter(o=>o.serviceDate===serviceDate && o.status!=='cancelled' && o.status!=='rejected'), includeTest));
   const tally = {};
   orders.forEach(o=>{ const k=o.mealChoice||'Standard'; tally[k]=(tally[k]||0)+1; });
   const byItem = {};
@@ -1634,9 +1678,12 @@ function demoApiCore(action, p) {
       const email = String(p.email||'').toLowerCase().trim();
       const password = String(p.password||'');
       if (!email || !password) return Promise.resolve(fail('Email and password required'));
+      const ev = validateEmailAddress(p.email);
+      if (!ev.ok) return Promise.resolve(fail(ev.error));
+      const emailOk = ev.email;
       if (!(p.firstName||'').trim() || !(p.lastName||'').trim()) return Promise.resolve(fail('First and last name required'));
       if (!(p.department||'').trim()) return Promise.resolve(fail('Department is required'));
-      if (db.users.find(x => x.email === email)) return Promise.resolve(fail('Account already exists — sign in instead'));
+      if (db.users.find(x => x.email === emailOk)) return Promise.resolve(fail('Account already exists — sign in instead'));
       let villageVal = '';
       const vv = String(p.village||'').toLowerCase();
       if (vv==='true'||vv==='yes'||vv==='village') villageVal = 'Village';
@@ -1644,7 +1691,7 @@ function demoApiCore(action, p) {
       else if (p.village) villageVal = String(p.village);
       const photoUrl = String(p.photoUrl||'');
       const row = {
-        id: uid('usr'), email, password,
+        id: uid('usr'), email: emailOk, password,
         firstName: p.firstName||'', lastName: p.lastName||'',
         department: p.department||'', contact: p.contact||'',
         role: 'staff', permissions: 'staff', roster: p.roster || p.rosterPattern || '', village: villageVal,
@@ -1652,12 +1699,12 @@ function demoApiCore(action, p) {
         photoUrl: photoUrl.length > 45000 ? '' : photoUrl
       };
       db.users.push(row); saveDemo(db);
-      if (photoUrl) saveLocalPhoto(email, photoUrl);
-      demoEmailCode(db, email, 'verify');
+      if (photoUrl) saveLocalPhoto(emailOk, photoUrl);
+      demoEmailCode(db, emailOk, 'verify');
       saveDemo(db);
       return Promise.resolve(ok({
-        needsVerification:true, email, delivery:'email', emailed:true,
-        message:'Check your email ('+email+') for a 6-digit verification code'
+        needsVerification:true, email: emailOk, delivery:'email', emailed:true,
+        message:'Check your email ('+emailOk+') for a 6-digit verification code'
       }));
     }
     case 'requestVerification': {
@@ -1709,18 +1756,26 @@ function demoApiCore(action, p) {
         u.permissions = p.role === 'kitchen' ? 'chef' : p.role === 'boat' ? 'boat_manager' : p.role;
       }
       if (p.active !== undefined) u.active = p.active===true || p.active==='true';
+      if (p.isTest !== undefined) u.isTest = p.isTest===true || p.isTest==='true' || p.isTest==='TRUE';
+      if (p.email !== undefined && String(p.email).trim() && String(p.email).trim().toLowerCase() !== email) {
+        const evU = validateEmailAddress(p.email);
+        if (!evU.ok) return Promise.resolve(fail(evU.error));
+      }
       saveDemo(db);
       return Promise.resolve(ok({ user: publicUser(u) }));
     }
     case 'addUser': {
       if (!passOk(p.passcode)) return Promise.resolve(fail('Admin permission required'));
-      const email = String(p.email||'').toLowerCase();
+      const evAdd = validateEmailAddress(p.email);
+      if (!evAdd.ok) return Promise.resolve(fail(evAdd.error));
+      const email = evAdd.email;
       if (db.users.find(x=>x.email===email)) return Promise.resolve(fail('User already exists'));
       const isPcr = email.includes('@pcr.com');
       const row = {
         id:uid('usr'), email, password:p.password, firstName:p.firstName||'', lastName:p.lastName||'',
         department:p.department||'', contact:p.contact||'', role:p.role||'staff', roster:p.roster||'',
-        village:p.village||'', active: p.active!==undefined ? !!p.active : !isPcr, verified: !isPcr
+        village:p.village||'', active: p.active!==undefined ? !!p.active : !isPcr, verified: !isPcr,
+        isTest: p.isTest===true || p.isTest==='true' || p.isTest==='TRUE'
       };
       if (p.active === true || p.active === 'true') row.active = true;
       db.users.push(row); saveDemo(db);
@@ -2122,11 +2177,13 @@ function demoApiCore(action, p) {
       const sd = String(p.serviceDate||'').slice(0,10) || fijiDateString(now);
       const snap = (db.dinnerPrepSnapshots||[]).filter(s=>s.serviceDate===sd).slice(-1)[0]||null;
       let snapPrep = null; try { snapPrep = snap ? JSON.parse(snap.payloadJson||'null') : null; } catch(_){}
+      if (p.includeTest === true || p.includeTest === 'true' || p.includeTest === 1 || p.includeTest === '1') state.kitIncludeTest = true;
+      else if (p.includeTest === false || p.includeTest === 'false' || p.includeTest === 0 || p.includeTest === '0') state.kitIncludeTest = false;
       const livePrep = demoBuildPrep(db, sd);
       const useSnap = !!snapPrep && p.source !== 'rows';
       const days = [];
       for (let i=-3;i<=1;i++){ const d=fijiDateString(addFijiDays(now,i)); const s=(db.dinnerPrepSnapshots||[]).find(x=>x.serviceDate===d); days.push({ date:d, offset:i, isToday:i===0, dinnerOrders:(db.dinnerOrders||[]).filter(o=>o.serviceDate===d&&o.status!=='cancelled'&&o.status!=='rejected').length, saved:!!s, savedTotal:s?s.totalOrders:null, pdfUrl:'' }); }
-      const hc = (list, isB) => { const orders = demoDecorate(db, (list||[]).filter(o=>o.serviceDate===sd && o.status!=='cancelled')); return { serviceDate:sd, totalCounted: orders.filter(o=>o.status!=='late_pending'&&o.status!=='rejected').length, orders: orders.map(o=>({ id:o.id, userName:o.userName, displayName:o.displayName, department:o.department, timeOrdered:o.createdAt, status:o.status, late:!!o.late, notes:o.notes||'', specialNote:o.specialNote, noteFlag:o.noteFlag })), specialNotes: noteEntriesFrom(isB?'breakfast':'lunch', orders) }; };
+      const hc = (list, isB) => { const orders = demoDecorate(db, demoFilterTestOrders(db, (list||[]).filter(o=>o.serviceDate===sd && o.status!=='cancelled'), !!(state && state.kitIncludeTest))); return { serviceDate:sd, totalCounted: orders.filter(o=>o.status!=='late_pending'&&o.status!=='rejected').length, orders: orders.map(o=>({ id:o.id, userName:o.userName, displayName:o.displayName, department:o.department, timeOrdered:o.createdAt, status:o.status, late:!!o.late, notes:o.notes||'', specialNote:o.specialNote, noteFlag:o.noteFlag })), specialNotes: noteEntriesFrom(isB?'breakfast':'lunch', orders) }; };
       const tomorrow = fijiDateString(addFijiDays(now,1));
       return Promise.resolve(ok({ serviceDate:sd, fijiNow:formatFiji(), days,
         dinner:{ serviceDate:sd, prep: useSnap?snapPrep:livePrep, source: useSnap?'snapshot':'rows', snapshot: snap?{ id:snap.id, serviceDate:sd, generatedAt:snap.generatedAt, autoGenerated:!!snap.autoGenerated, totalOrders:snap.totalOrders, kind:'auto', generatedBy:'', pdfFileId:'', pdfUrl:'' }:null,
@@ -3967,6 +4024,9 @@ async function parseRosterFile(file, defaultDept){
     const sheetName = wb.SheetNames[0];
     const sheet = wb.Sheets[sheetName];
     const aoa = XLSX.utils.sheet_to_json(sheet, { header:1, raw:false, defval:'' });
+    const placeholders = [];
+    (aoa||[]).forEach(function(row){ (row||[]).forEach(function(cell){ const nm = String(cell||'').trim(); if (nm && typeof r34ExampleName === 'function' && r34ExampleName(nm) && placeholders.indexOf(nm) < 0) placeholders.push(nm); }); });
+    if (placeholders.length) throw new Error((typeof r34PlaceholderError === 'function' ? r34PlaceholderError(placeholders) : 'This roster still has template placeholder names. Delete the example rows from the template, then upload again.'));
     const shifts = sheetRowsToShifts(aoa, defaultDept);
     if (!shifts.length) throw new Error('No shift rows found. Use CSV columns: name,department,date,start,end,dayOff');
     return { shifts, fileType: /\.csv$/i.test(lower)?'csv':'excel' };
@@ -4494,7 +4554,10 @@ function wireKitDays(fx){
     const cached = state.kitDayCache[key];
     if (cached) show(cached); else panel.innerHTML = '<p class="text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Loading '+esc(kitDayLabel(date, kitDayOffset(date)))+'…</p>';
     try {
-      const r = await api('getKitchenDaySummary', source ? { serviceDate: date, source } : { serviceDate: date });
+      const kitQ = { serviceDate: date };
+      if (source) kitQ.source = source;
+      if (state.kitIncludeTest) kitQ.includeTest = true;
+      const r = await api('getKitchenDaySummary', kitQ);
       if (!r || !r.success || !r.data) throw new Error((r && r.error) || 'Could not load summary');
       state.kitDayCache[key] = r.data;
       if (state.kitDay === date && $('#kit-day-panel') && (!fx.tok || fx.tok())) show(r.data); // 3.5.0: stale renders never paint over another page
@@ -5003,10 +5066,12 @@ $('#register-form').onsubmit = async (e) => {
     return;
   }
   if (password !== password2) { showLoginError('Passwords do not match'); toast('Passwords do not match','error'); return; }
+  const ev = validateEmailAddress($('#reg-email').value);
+  if (!ev.ok) { showLoginError(ev.error); toast(ev.error,'error'); return; }
   let photoUrl = '';
   try { photoUrl = sessionStorage.getItem('pcr_reg_photo') || ''; } catch(err){}
   const payload = {
-    email, password, firstName, lastName, department,
+    email: ev.email, password, firstName, lastName, department,
     contact: $('#reg-contact').value.trim(),
     village: $('#reg-village').value,
     roster: $('#reg-roster').value,
@@ -5171,10 +5236,10 @@ function isLateWaitingStatus(st){
 }
 // 3.0: boot() is called at the end of assets/v3.js (loaded next) so the 3.0 screens are in place first
 </script>
-<script src="assets/v3.js?v=3.9.2"></script>
-<script src="assets/r360.js?v=3.9.2"></script>
-<script src="assets/r370.js?v=3.9.2"></script>
-<script src="assets/r380.js?v=3.9.2"></script>
-<script src="assets/r383.js?v=3.9.2"></script>
+<script src="assets/v3.js?v=3.9.3"></script>
+<script src="assets/r360.js?v=3.9.3"></script>
+<script src="assets/r370.js?v=3.9.3"></script>
+<script src="assets/r380.js?v=3.9.3"></script>
+<script src="assets/r383.js?v=3.9.3"></script>
 </body>
 </html>

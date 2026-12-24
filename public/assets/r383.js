@@ -1,6 +1,7 @@
 /* 3.9.2: Admin › Management Meal Reports — recipients (max 10), weekly/monthly on-off, send now / test, custom date + item filters. */
 function r383Back(){ return v3IsSuper() ? v3Back('manage','Manage') : v3Back('adminhub','Admin'); }
-function r383OkEmail(v){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v||'').trim()); }
+function r383OkEmail(v){ return typeof validateEmailAddress === 'function' ? validateEmailAddress(v).ok : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v||'').trim()); }
+function r383EmailError(v){ return typeof validateEmailAddress === 'function' ? (validateEmailAddress(v).error || 'Enter a valid email address.') : 'Enter a valid email address.'; }
 var r383Form = { fromDate:'', toDate:'', mealFilter:'all', itemFilter:[], departmentFilter:'', itemSearch:'' };
 var r383Last = null;
 function r383DefaultRange(d){
@@ -73,6 +74,7 @@ function r383PreviewHtml(data){
     return list.map(function(x, i){ return '<div class="v3-row text-xs"><span class="truncate min-w-0">'+(i+1)+'. '+esc(x.item)+'</span><span class="text-slate-300">'+x.count+'</span></div>'; }).join('');
   };
   return '<div class="space-y-2" id="mmr-custom-out">'+
+    ((data && data.archiveNote) || rep.archiveNote ? '<p class="text-[11px] text-amber-200">'+esc((data && data.archiveNote) || rep.archiveNote)+'</p>' : '')+
     '<div class="grid grid-cols-2 gap-2 text-center">'+
       '<div class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-2"><p class="text-[10px] text-slate-400">Breakfast</p><p class="text-lg font-semibold text-slate-100">'+(meals.breakfast||0)+'</p></div>'+
       '<div class="rounded-xl bg-slate-900/50 border border-slate-700/60 p-2"><p class="text-[10px] text-slate-400">Lunch</p><p class="text-lg font-semibold text-slate-100">'+(meals.lunch||0)+'</p></div>'+
@@ -168,7 +170,7 @@ function r383Bind(d, paint){
   const add = $('#mmr-add'), inp = $('#mmr-email');
   if (add) add.onclick = async function(){
     const email = String(inp && inp.value || '').trim().toLowerCase();
-    if (!r383OkEmail(email)) { msg('Enter a valid email address.', true); toast('Enter a valid email address','error'); return; }
+    if (!r383OkEmail(email)) { const err = r383EmailError(email); msg(err, true); toast(err,'error'); return; }
     if ((d.recipients || []).map(function(x){ return String(x).toLowerCase(); }).indexOf(email) >= 0) { msg('That email is already on the list.', true); toast('That email is already on the list','error'); return; }
     if ((d.recipients || []).length >= (d.max || 10)) { msg('You can add up to 10 email addresses only.', true); toast('You can add up to 10 email addresses only','error'); return; }
     add.disabled = true;

@@ -528,10 +528,11 @@ function r34NormRow(row, codes) {
 /* ---------- matching names to Users (name AND department) ---------- */
 /** Unedited template examples ("Example Staff (delete row)") are not real people. A renamed row is kept. */
 function r34ExampleName(name) {
+  if (typeof rosterPlaceholderName === 'function') return rosterPlaceholderName(name);
   var n = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
   if (!n) return false;
   if (/\(\s*delete\s+row\s*\)/i.test(n)) return true;
-  return /^(example person|example staff|split shift example|third person)$/i.test(n);
+  return /^(example person|example staff|another person|sample staff|staff name|test person|split shift example|third person)$/i.test(n);
 }
 function r34Norm(s) {
   var t = String(s == null ? '' : s);
@@ -687,6 +688,10 @@ function rosterUploadChunk(p) {
   if (done.indexOf(idx) >= 0) return { success: true, data: { duplicate: true, chunkIndex: Number(p.chunkIndex || 0) } };
   var rows = r34ParseRows(p.shifts !== undefined ? p.shifts : p.shiftsJson);
   if (rows.length > 3000) return { success: false, error: 'Too many rows in one part (max 3000)' };
+  if (typeof blockRosterPlaceholders === 'function') {
+    var phChunk = blockRosterPlaceholders(rows);
+    if (phChunk) return phChunk;
+  }
   var lock = r34Lock();
   try {
     var key = r34PeriodKey(kind, up.periodKey), per = r34Period(kind, key), allDept = String(up.department).toUpperCase() === 'ALL';
@@ -1602,6 +1607,10 @@ function previewRosterUpload(p) {
   var key = r34PeriodKey(kind, p.periodKey);
   var rows = r34ParseRows(p.shifts !== undefined ? p.shifts : p.shiftsJson);
   if (rows.length > 4000) return { success: false, error: 'Too many rows to preview (max 4000)' };
+  if (typeof blockRosterPlaceholders === 'function') {
+    var phPrev = blockRosterPlaceholders(rows);
+    if (phPrev) return phPrev;
+  }
   r34Ensure();
   return { success: true, data: r34PreviewSummary(kind, key, dept || 'ALL', rows) };
 }
