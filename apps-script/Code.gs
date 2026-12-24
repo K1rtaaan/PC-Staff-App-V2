@@ -20,7 +20,7 @@
  */
 
 var SHEET_ID = '1ToLFeO3-jL7-7gBQnd-kkSe-1BpLcUxLacDaPW6YidM'; // PCR Staff App V2 (not V1)
-var APP_VERSION = '3.9.3';
+var APP_VERSION = '3.9.4';
 var SUPER_PASS = '2026'; // superadmin code (kept from 2.x — role gates first, code accepted if sent)
 var ADMIN_PASS = '2025'; // admin code (kept from 2.x)
 var SUPERADMIN_EMAIL = 'it@paradisecoveresortfiji.com';
@@ -287,6 +287,8 @@ function routeAction(action, p) {
       if (mares) return mares;
       var o393 = typeof routeOps393 === 'function' ? routeOps393(action, p) : null; // 3.9.3 email / test accounts / HOD reminders
       if (o393) return o393;
+      var kcores = typeof routeKitchenCheckoff === 'function' ? routeKitchenCheckoff(action, p) : null; // Live Check-Off trial (KitchenCheckoff.gs)
+      if (kcores) return kcores;
       return { success: false, error: 'Unknown action: ' + action };
     }
   }

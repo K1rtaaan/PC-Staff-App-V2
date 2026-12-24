@@ -1,4 +1,4 @@
-// 3.9.3 operational upgrades: 90-day meal archive cutoff + copy-before-delete,
+// 3.9.4 operational upgrades: 90-day meal archive cutoff + copy-before-delete,
 // email typo validation, test-account exclusion, roster placeholder blocking,
 // Friday HOD missing-roster detection and Bula/Vinaka email formatting.
 // No network, no real Sheet. Run: node tools/tests/ops393-unit.js
@@ -133,7 +133,7 @@ const ADMIN = { requesterEmail: 'admin@x.com' };
 const STAFF = { requesterEmail: 'staff@x.com' };
 const CHEF = { requesterEmail: 'chef@x.com' };
 
-check('APP_VERSION is 3.9.3', ctx.APP_VERSION === '3.9.3');
+check('APP_VERSION is 3.9.4', ctx.APP_VERSION === '3.9.4');
 
 // ---- email typo validation
 let ev = ctx.validateEmailAddress('it.paradisecoveresort@gmail');

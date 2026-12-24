@@ -58,7 +58,7 @@ async function patchPdfCapture(page) {
   await page.reload({ waitUntil: 'load' });
   await login(page, 'ana.tui@paradisecoveresortfiji.com', 'staff123');
   const ver = await page.evaluate(() => APP_VERSION);
-  check('APP_VERSION is 3.9.3', ver === '3.9.3', ver);
+  check('APP_VERSION is 3.9.4', ver === '3.9.4', ver);
 
   await page.evaluate(() => navigate('breakfast'));
   await page.waitForSelector('#bf-note');

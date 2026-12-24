@@ -10,6 +10,12 @@ Version **3.9.3** (branch; UI 3.9.3 + API 3.9.3). Revert any item later by askin
 | C223 | **Email typo checks and test accounts.** Signup, admin user create, and Management Meal Report recipients reject missing endings, spaces, double dots, invalid characters, and common domain typos (`gmail.con`, `gmial.com`, `yahoo.con`, `paradisecoveresortfiji.con`, …) with a suggestion. Admins can mark a user as a Test account. Test orders stay out of live kitchen totals and meal reports; an admin can show them on the kitchen list. |
 | C224 | **Roster placeholder block and Friday HOD reminders.** A roster upload that still contains template names such as Example Person, Sample Staff, or Example Staff (delete row) is blocked until those rows are deleted. On Friday afternoon (~2:00 PM Fiji) HODs of departments without next week’s Monday roster get a Bula / Vinaka reminder. Admin › Leave allowances & roster codes can preview missing departments, send now, or turn the Friday reminder off. |
 
+## Live Check-Off (Trial) — side-by-side with the printed sheet (not live)
+
+| ID | Change |
+|----|--------|
+| C222 | **Kitchen Admin › Live Check-Off (Trial).** Chef / kitchen / admin / superadmin can tap plates Served, Undo, or Move to Waitlist, and log walk-in spare plates. Records go on a new **Kitchen Checkoffs** sheet only — Breakfast / Lunch / Dinner Orders columns and the printed kitchen sheet are unchanged. Management Meal Reports add an optional “Kitchen Collection & Waitlist (Trial)” section when that period has check-off rows, and omit it for older periods. Tests: `tools/tests/kitchen-checkoff-unit.js`. Not deployed. |
+
 ## 3.9.2 — Custom Management Meal Reports (branch, not live)
 
 | ID | Change |
