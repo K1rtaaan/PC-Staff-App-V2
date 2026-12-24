@@ -1,4 +1,4 @@
-/* 3.8.3: Admin › Management Meal Reports — recipients (max 10), weekly/monthly on-off, send now / test. */
+/* 3.9.1: Admin › Management Meal Reports — recipients (max 10), weekly/monthly on-off, send now / test. */
 function r383Back(){ return v3IsSuper() ? v3Back('manage','Manage') : v3Back('adminhub','Admin'); }
 function r383OkEmail(v){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v||'').trim()); }
 function r383Paint(d){

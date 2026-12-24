@@ -280,7 +280,7 @@ function routeV3(action, p) {
     placeSpecialMeal: function (q) { return withIdempotency('placeSpecialMeal', q, placeSpecialMeal); },
     getLateWindow: function (q) { return getLateWindow(q); },
     pwMigrateAll: function (q) { return pwMigrateAll(Object.assign({ requesterEmail: '' }, q)); }, // 3.7.0 superadmin only
-    sendWeeklyReportNow: function (q) { return typeof sendManagementMealReportNow === 'function' ? sendManagementMealReportNow(Object.assign({ kind: 'weekly' }, q)) : r37SendWeeklyReport(Object.assign({ requesterEmail: '' }, q)); }, // 3.7.0 / 3.8.3 admin: test send
+    sendWeeklyReportNow: function (q) { return typeof sendManagementMealReportNow === 'function' ? sendManagementMealReportNow(Object.assign({ kind: 'weekly' }, q)) : r37SendWeeklyReport(Object.assign({ requesterEmail: '' }, q)); }, // 3.7.0 / 3.9.1 admin: test send
     runBackupNow: function (q) { var r = getRequester(q); if (!r || !isSuperPerm(r)) return { success: false, error: 'Superadmin only' }; return { success: true, data: r37NightlyBackup() }; },
     findDuplicateAccounts: function (q) { return findDuplicateAccounts(q); },
     mergeAccounts: function (q) { return mergeAccounts(q); },
@@ -1729,6 +1729,7 @@ function a31MealSheets(p) { var m = a31Lower(p.meal); return A31_MEAL_SHEETS[m] 
 var A31_LOGGED = {
   // 3.4.0 rosters + leave allowances (big roster tabs are not snapshotted: upload again to change)
   rosterUploadFinish: ['admin', [], 'Upload the roster again to change it.'],
+  decideShiftSwap: ['dept', [], 'Swap the two shifts back, or upload the week again.'],
   linkRosterName: ['dept', ['Roster Name Map'], 'Use Unlink on the Unmatched names page.'],
   unlinkRosterName: ['dept', ['Roster Name Map'], ''],
   saveLeaveAllowance: ['admin', ['Leave Allowances'], ''],
@@ -2608,7 +2609,7 @@ function getLateWindow(p) {
   return { success: true, data: w };
 }
 
-/* PCR Staff App 3.8.3 — Management Meal Reports (weekly W.E. Sunday + monthly).
+/* PCR Staff App 3.9.1 — Management Meal Reports (weekly W.E. Sunday + monthly).
  * Recipients live in App Settings `report_recipients` (JSON array, max 10). Unset → the 3 default emails.
  * Weekly / monthly sends can be turned off. Admin / superadmin only for reads and writes.
  * Automatic runs: Monday 7:00 Fiji (weekly) and the 1st of the month 7:00 Fiji (monthly), via pushTick

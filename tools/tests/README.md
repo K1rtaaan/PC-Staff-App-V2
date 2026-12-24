@@ -6,7 +6,7 @@ Browser tests use `playwright-core` + Google Chrome against a local static serve
 cd public && python3 -m http.server 8765 &      # app under test (demo mode is used: ?demo=1)
 cd tools/tests && npm i playwright-core@1.47   # once (or set NODE_PATH to an existing install)
 node backend-unit.js                            # Code.gs / Speed.gs / V3.gs rules (no network, no Sheet)
-node meal-reports-unit.js                       # 3.8.3 Management Meal Reports: recipients (max 10), windows, dishes, Bula/Vinaka
+node meal-reports-unit.js                       # 3.9.1 Management Meal Reports: recipients (max 10), windows, dishes, Bula/Vinaka
 node v3flows.js                                 # 3.0 end-to-end flows (SHOTS=dir for screenshots)
 node test3.js http://127.0.0.1:8765/ local      # 2.x regression (52 checks)
 node v3smoke.js                                 # every screen per role at 390px

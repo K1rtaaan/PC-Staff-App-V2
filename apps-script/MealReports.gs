@@ -1,4 +1,4 @@
-/* PCR Staff App 3.8.3 — Management Meal Reports (weekly W.E. Sunday + monthly).
+/* PCR Staff App 3.9.1 — Management Meal Reports (weekly W.E. Sunday + monthly).
  * Recipients live in App Settings `report_recipients` (JSON array, max 10). Unset → the 3 default emails.
  * Weekly / monthly sends can be turned off. Admin / superadmin only for reads and writes.
  * Automatic runs: Monday 7:00 Fiji (weekly) and the 1st of the month 7:00 Fiji (monthly), via pushTick

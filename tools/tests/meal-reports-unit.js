@@ -1,4 +1,4 @@
-// 3.8.3 Management Meal Reports unit tests: recipients (default 3, add/remove, max 10, duplicates, invalid),
+// 3.9.1 Management Meal Reports unit tests: recipients (default 3, add/remove, max 10, duplicates, invalid),
 // weekly/monthly windows, dish ranking + test-order exclusion, Bula / Vinaka email wrap.
 // No network, no real Sheet. Run: node tools/tests/meal-reports-unit.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = require('crypto');
@@ -72,8 +72,9 @@ addSheet('Breakfast Orders', ORDER_H, [
 addSheet('Lunch Orders', ORDER_H, [
   { id: 'l1', serviceDate: '2026-12-14', userEmail: 'ana@x.com', userName: 'Ana', department: 'Housekeeping', mealChoice: 'Lunch', status: 'ordered', late: 'FALSE', createdAt: '2026-12-13 08:00 FJT' }
 ]);
-addSheet('Roster Shifts', ['id', 'userEmail', 'userName', 'department', 'date', 'start', 'end', 'dayOff'], [
-  { id: 'r1', userEmail: 'ana@x.com', userName: 'Ana', department: 'Housekeeping', date: '2026-12-14', start: '07:00', end: '15:00', dayOff: '' },
+addSheet('Roster Shifts', ['id', 'userEmail', 'userName', 'department', 'date', 'start', 'end', 'dayOff', 'start2', 'end2', 'start3', 'end3'], [
+  { id: 'r1', userEmail: 'ana@x.com', userName: 'Ana', department: 'Housekeeping', date: '2026-12-14', start: '06:30', end: '10:30', dayOff: '', start2: '17:00', end2: '21:00' },
+  { id: 'r1b', userEmail: 'ana@x.com', userName: 'Ana', department: 'Housekeeping', date: '2026-12-14', start: '06:30', end: '10:30', dayOff: '' },
   { id: 'r2', userEmail: 'sami@x.com', userName: 'Sami', department: 'Kitchen', date: '2026-12-14', start: '07:00', end: '15:00', dayOff: '' },
   { id: 'r3', userEmail: 'ana@x.com', userName: 'Ana', department: 'Housekeeping', date: '2026-12-15', start: '07:00', end: '15:00', dayOff: '' },
   { id: 'r4', userEmail: 'mere@x.com', userName: 'Mere', department: 'F&B', date: '2026-12-15', start: '', end: '', dayOff: 'TRUE' }
@@ -190,6 +191,7 @@ check('breakfast cancelled excluded', built.meals.breakfast === 2, 'breakfast=' 
 check('department breakdown includes Housekeeping', built.byDepartment.some(d => d.department === 'Housekeeping' && d.total > 0), JSON.stringify(built.byDepartment));
 check('partial roster coverage is noted', built.roster.partial === true && /partial/i.test(built.roster.note), built.roster.note);
 check('rostered staff-days skip day-off rows', built.roster.staffDays === 3, 'staffDays=' + built.roster.staffDays);
+check('a split shift still counts as one staff-day', built.roster.staffDays === 3 && built.roster.uniqueStaff === 2, JSON.stringify(built.roster));
 check('ops counts include leave, boat, feedback, suggestions, behalf, diet notes', built.ops.leave.total >= 1 && built.ops.boat.bookings === 1 && built.ops.chefFeedback === 1 && built.ops.suggestions === 1 && built.ops.behalf >= 1 && built.ops.dietNotes >= 1, JSON.stringify(built.ops));
 
 const text = ctx.mmrFormatText(built);
