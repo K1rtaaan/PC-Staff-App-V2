@@ -20,7 +20,7 @@
  */
 
 var SHEET_ID = '1ToLFeO3-jL7-7gBQnd-kkSe-1BpLcUxLacDaPW6YidM'; // PCR Staff App V2 (not V1)
-var APP_VERSION = '3.9.1';
+var APP_VERSION = '3.9.2';
 var SUPER_PASS = '2026'; // superadmin code (kept from 2.x — role gates first, code accepted if sent)
 var ADMIN_PASS = '2025'; // admin code (kept from 2.x)
 var SUPERADMIN_EMAIL = 'it@paradisecoveresortfiji.com';
@@ -281,7 +281,7 @@ function routeAction(action, p) {
       if (r34res) return r34res;
       var r38res = typeof routeOps38 === 'function' ? routeOps38(action, p) : null; // 3.8.0 ratings, boat manifest, HOD dashboard (Ops38.gs)
       if (r38res) return r38res;
-      var mmrres = typeof routeMealReports === 'function' ? routeMealReports(action, p) : null; // 3.9.1 management meal reports
+      var mmrres = typeof routeMealReports === 'function' ? routeMealReports(action, p) : null; // 3.9.1 / 3.9.2 management meal reports
       if (mmrres) return mmrres;
       return { success: false, error: 'Unknown action: ' + action };
     }
