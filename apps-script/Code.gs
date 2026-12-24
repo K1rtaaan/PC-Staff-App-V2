@@ -20,7 +20,7 @@
  */
 
 var SHEET_ID = '1ToLFeO3-jL7-7gBQnd-kkSe-1BpLcUxLacDaPW6YidM'; // PCR Staff App V2 (not V1)
-var APP_VERSION = '3.8.1';
+var APP_VERSION = '3.8.3';
 var SUPER_PASS = '2026'; // superadmin code (kept from 2.x — role gates first, code accepted if sent)
 var ADMIN_PASS = '2025'; // admin code (kept from 2.x)
 var SUPERADMIN_EMAIL = 'it@paradisecoveresortfiji.com';
@@ -281,6 +281,8 @@ function routeAction(action, p) {
       if (r34res) return r34res;
       var r38res = typeof routeOps38 === 'function' ? routeOps38(action, p) : null; // 3.8.0 ratings, boat manifest, HOD dashboard (Ops38.gs)
       if (r38res) return r38res;
+      var mmrres = typeof routeMealReports === 'function' ? routeMealReports(action, p) : null; // 3.8.3 management meal reports
+      if (mmrres) return mmrres;
       return { success: false, error: 'Unknown action: ' + action };
     }
   }
@@ -1404,7 +1406,7 @@ function mailBrevoKey() {
  * Test backends set Script Properties MAIL_REDIRECT_TO (all non-code mail goes there) and MAIL_SUBJECT_PREFIX ("[TEST]").
  * Returns { sent, via, error, warning }.
  */
-function sendAppMail(to, subject, body, kind) {
+function sendAppMail(to, subject, body, kind, htmlBody) {
   var props = null;
   try { props = PropertiesService.getScriptProperties(); } catch (eP) {}
   var redirect = props ? String(props.getProperty('MAIL_REDIRECT_TO') || '').trim() : '';
@@ -1413,6 +1415,7 @@ function sendAppMail(to, subject, body, kind) {
   if (!list.length) return { sent: false, error: 'no recipient' };
   if (redirect && kind !== 'code') {
     body = '[Test backend — originally to: ' + list.join(', ') + ']\n\n' + body;
+    if (htmlBody) htmlBody = '<p>[Test backend — originally to: ' + list.join(', ') + ']</p>' + htmlBody;
     list = [redirect];
   }
   if (prefix) subject = prefix + ' ' + subject;
@@ -1430,6 +1433,7 @@ function sendAppMail(to, subject, body, kind) {
     if (key && sender) {
       try {
         var payload = { sender: { email: sender, name: sName }, to: list.map(function (e) { return { email: e }; }), subject: subject, textContent: body };
+        if (htmlBody) payload.htmlContent = htmlBody;
         if (replyTo) payload.replyTo = { email: replyTo };
         var res = UrlFetchApp.fetch('https://api.brevo.com/v3/smtp/email', {
           method: 'post', contentType: 'application/json', muteHttpExceptions: true,
@@ -1448,13 +1452,14 @@ function sendAppMail(to, subject, body, kind) {
   var from = String(getSetting('mail_from', '') || '').trim();
   if (from && provider === 'mailapp') {
     try {
-      GmailApp.sendEmail(toStr, subject, body, { from: from, name: name, replyTo: replyTo || undefined });
+      GmailApp.sendEmail(toStr, subject, body, { from: from, name: name, replyTo: replyTo || undefined, htmlBody: htmlBody || undefined });
       return { sent: true, via: 'gmail alias', sender: name + ' <' + from + '>' };
     } catch (eG) { warn = 'mail_from ' + from + ' failed (' + String(eG.message || eG) + '); sent from the script account instead'; }
   }
   try {
     var opts = { to: toStr, subject: subject, body: body, name: name };
     if (replyTo) opts.replyTo = replyTo;
+    if (htmlBody) opts.htmlBody = htmlBody;
     MailApp.sendEmail(opts);
     return { sent: true, via: 'mailapp', sender: name + ' (script owner account)', warning: warn || undefined };
   } catch (eM) {

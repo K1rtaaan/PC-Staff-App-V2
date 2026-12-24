@@ -1,6 +1,12 @@
 # PCR Staff App V2 Polish — Changelog
 
-Version **3.8.2** (live; UI 3.8.2 + API 3.8.1). Revert any item later by asking for its ID (e.g. “revert C7”).
+Version **3.8.3** (branch; UI 3.8.3 + API 3.8.3). Revert any item later by asking for its ID (e.g. “revert C7”).
+
+## 3.8.3 — Management Meal Reports (branch, not live)
+
+| ID | Change |
+|----|--------|
+| C209 | **Admin › Management Meal Reports.** Admins and superadmins can add or remove who receives the weekly (previous Mon–Sun, W.E. Sunday) and monthly (previous calendar month) management meal reports. Default recipients until the list is saved: `it@`, `it2.paradisecoveresort@`, `leanne@`. Hard cap of 10 emails, with format and case-insensitive duplicate checks on the phone and on the server. Weekly / monthly automatic sends can be turned off. **Send now / test** sends the real report after a confirm. The email opens with “Bula,” and closes with “Vinaka,” (HTML + plain text) and covers meals vs roster, top/bottom dinner dishes, department breakdown, and an operational summary. Recipients are stored in App Settings `report_recipients`. Tests: `tools/tests/meal-reports-unit.js`. Not deployed. |
 
 ## 3.8.2 — About button removed from the page bottom (2026-10-23, LIVE)
 
