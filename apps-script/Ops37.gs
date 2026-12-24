@@ -9,7 +9,8 @@ function r37Tick() {
   try { var mg = r37MergeExactEmailDupsOnce(); if (mg) out.mergeExact = mg.length; } catch (e) { out.mergeError = String(e.message || e); }
   if (h === 2 && r37Once_('r37bk_' + d)) { try { out.backup = r37NightlyBackup(); } catch (e) { out.backupError = String(e.message || e); } }
   if (h === 19 && truthy(getSetting('nudge_7pm', 'false')) && r37Once_('r37nudge_' + d)) { try { out.nudge = r37MissingOrderNudge(); } catch (e) { out.nudgeError = String(e.message || e); } }
-  if (h === 7 && now.getUTCDay() === 1 && String(getSetting('weekly_report_to', R37_WEEKLY_DEFAULT)).trim() && r37Once_('r37wk_' + d)) { try { out.weekly = r37SendWeeklyReport(); } catch (e) { out.weeklyError = String(e.message || e); } }
+  if (typeof mmrTick === 'function') { try { out.mmr = mmrTick(); } catch (eM) { out.mmrError = String(eM && eM.message || eM); } } // 3.9.1 weekly + monthly management meal reports
+  else if (h === 7 && now.getUTCDay() === 1 && String(getSetting('weekly_report_to', R37_WEEKLY_DEFAULT)).trim() && r37Once_('r37wk_' + d)) { try { out.weekly = r37SendWeeklyReport(); } catch (e) { out.weeklyError = String(e.message || e); } }
   var p = PropertiesService.getScriptProperties(), old = fijiDateString(addFijiDays(now, -10));
   p.getKeys().forEach(function (k) { var m = k.match(/^r37(?:bk|nudge|wk)_(\d{4}-\d{2}-\d{2})$/); if (m && m[1] < old) p.deleteProperty(k); });
   return out;
@@ -76,6 +77,7 @@ function r37WeeklyText(w) {
 }
 function r37SendWeeklyReport(p) {
   if (p && p.requesterEmail !== undefined) { var r = getRequester(p); if (!r || !(isSuperPerm(r) || isAdminPerm(r))) return { success: false, error: 'Admin only' }; }
+  if (typeof mmrSendKind === 'function') return mmrSendKind('weekly', { test: !!(p && p.requesterEmail !== undefined) });
   var to = String(getSetting('weekly_report_to', R37_WEEKLY_DEFAULT) || '').split(/[,;\s]+/).filter(Boolean);
   if (!to.length) return { success: false, error: 'Set weekly_report_to first' };
   var w = r37WeeklyData();

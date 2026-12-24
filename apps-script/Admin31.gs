@@ -99,6 +99,12 @@ var A31_LOGGED = {
   rejectSuggestion: ['admin', ['Suggestions'], ''],
   setAppSetting: ['admin', ['App Settings'], ''],
   saveAlertEmails: ['admin', ['Alert Emails'], ''],
+  saveManagementMealReportRecipients: ['admin', ['App Settings'], ''],
+  addManagementMealReportRecipient: ['admin', ['App Settings'], ''],
+  removeManagementMealReportRecipient: ['admin', ['App Settings'], ''],
+  setManagementMealReportFlags: ['admin', ['App Settings'], ''],
+  sendManagementMealReportNow: ['admin', [], 'A report email that was sent cannot be taken back.'],
+  installManagementMealReportTriggers: ['admin', [], ''],
   migrateRoles: ['admin', ['Users'], ''],
   adminNotifyUser: ['admin', [], 'A notification that was sent cannot be taken back.'],
   sendTestEmail: ['admin', [], 'An email that was sent cannot be taken back.'],
@@ -261,6 +267,8 @@ function a31NoSheetSummary(action, p, res) {
   if (action === 'archiveOldRows') return 'Archived old rows' + (res && res.data && res.data.moved ? ' ' + a31Json(res.data.moved) : '');
   if (action === 'rosterUploadFinish' && res && res.data) return 'Uploaded the ' + (res.data.kind || '') + ' roster for the ' + (res.data.label || '') + (res.data.department && res.data.department !== 'ALL' ? ' (' + res.data.department + ')' : '') + ': ' + (res.data.shifts || 0) + ' shifts, ' + (res.data.people || 0) + ' people, ' + ((res.data.unmatched || []).length) + ' unmatched';
   if (action === 'saveDinnerSummary') return 'Saved the dinner summary for ' + (p.serviceDate || 'tomorrow');
+  if (action === 'sendManagementMealReportNow') return 'Sent a ' + (p.kind === 'monthly' ? 'monthly' : 'weekly') + ' management meal report';
+  if (action === 'installManagementMealReportTriggers') return 'Installed weekly / monthly management meal report triggers';
   return action;
 }
 

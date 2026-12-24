@@ -213,7 +213,7 @@ function routeV3(action, p) {
     placeSpecialMeal: function (q) { return withIdempotency('placeSpecialMeal', q, placeSpecialMeal); },
     getLateWindow: function (q) { return getLateWindow(q); },
     pwMigrateAll: function (q) { return pwMigrateAll(Object.assign({ requesterEmail: '' }, q)); }, // 3.7.0 superadmin only
-    sendWeeklyReportNow: function (q) { return r37SendWeeklyReport(Object.assign({ requesterEmail: '' }, q)); }, // 3.7.0 admin: test send
+    sendWeeklyReportNow: function (q) { return typeof sendManagementMealReportNow === 'function' ? sendManagementMealReportNow(Object.assign({ kind: 'weekly' }, q)) : r37SendWeeklyReport(Object.assign({ requesterEmail: '' }, q)); }, // 3.7.0 / 3.9.1 admin: test send
     runBackupNow: function (q) { var r = getRequester(q); if (!r || !isSuperPerm(r)) return { success: false, error: 'Superadmin only' }; return { success: true, data: r37NightlyBackup() }; },
     findDuplicateAccounts: function (q) { return findDuplicateAccounts(q); },
     mergeAccounts: function (q) { return mergeAccounts(q); },

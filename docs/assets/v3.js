@@ -221,7 +221,8 @@ function v3Form(title, fields, submitLabel, onSubmit, intro){
 const V3_SHEET_KEYS = { 'Users':'users', 'Breakfast Orders':'breakfastOrders', 'Lunch Orders':'lunchOrders', 'Dinner Orders':'dinnerOrders', 'Leave Requests':'leaveRequests',
   'Menu Votes':'menuVotes', 'Chef Feedback':'chefFeedback', 'Dept Updates':'deptUpdates', 'Dept Update Activity':'deptActivity', 'Boat Runs':'boatRuns',
   'Boat Bookings':'boatBookings', 'Suggestions':'suggestions', 'Reminders':'reminders', 'Notifications':'notifications', 'Dinner Menus':'dinnerMenus',
-  'Emergency Travel':'emergencyTravel', 'Role Changes':'roleChanges', 'Dinner Prep Snapshots':'dinnerSummaries', 'Reports':'reports', 'Admin Log':'adminLog', 'Resort Boat Bookings':'resortBoat' };
+  'Emergency Travel':'emergencyTravel', 'Role Changes':'roleChanges', 'Dinner Prep Snapshots':'dinnerSummaries', 'Reports':'reports', 'Admin Log':'adminLog', 'Resort Boat Bookings':'resortBoat',
+  'Roster Shifts':'rosterShifts' };
 /* demo crypto: synchronous SHA-256 / HMAC-SHA256 (same results as Apps Script Utilities) so demo session tokens match the server */
 const V3Crypto = (function(){
   const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -299,7 +300,7 @@ function v3DemoShim(){
     ALL_PERMISSIONS: ['super_admin','admin','hod','assistant_hod','chef','boat_manager','boat_captain','staff'],
     permissionsToString: function(list){ return (list||[]).join(','); },
     primaryRoleFromPermissions: function(list){ list = list || []; const o = ['super_admin','admin','hod','assistant_hod','chef','boat_manager','boat_captain','staff']; for (const r of o) if (list.includes(r)) return r; return 'staff'; },
-    sendAppMail: function(to, subject, body){ (V3DB.db.demoMail = V3DB.db.demoMail || []).push({ to:to, subject:subject, body:body, at: formatFiji() }); return true; },
+    sendAppMail: function(to, subject, body, kind, htmlBody){ (V3DB.db.demoMail = V3DB.db.demoMail || []).push({ to:to, subject:subject, body:body, htmlBody: htmlBody || '', at: formatFiji() }); return { sent: true, via: 'demo' }; },
     getDinnerMenus: function(p){
       const parts = String(p.serviceDate).split('-'); const wd = new Date(Date.UTC(+parts[0], +parts[1]-1, +parts[2])).getUTCDay();
       return { success:true, data:{ items: v3DemoRows('Dinner Menus').filter(function(m){ return Number(m.weekday) === wd && m.active !== false; }).map(copy) } };
@@ -338,6 +339,8 @@ function v3DemoShim(){
       return { getProperty: function(k){ const v = pr()[k]; return v === undefined ? null : v; }, setProperty: function(k, v){ pr()[k] = String(v); }, deleteProperty: function(k){ delete pr()[k]; } }; } },
     MailApp: { sendEmail: function(m){ (V3DB.db.demoMail = V3DB.db.demoMail || []).push({ to:m.to, subject:m.subject, body:m.body, at: formatFiji() }); } },
     LockService: { getScriptLock: function(){ return { tryLock: function(){ return true; }, releaseLock: function(){} }; } },
+    ScriptApp: { getProjectTriggers: function(){ return []; }, deleteTrigger: function(){}, WeekDay: { MONDAY: 'MONDAY' },
+      newTrigger: function(){ return { timeBased: function(){ return { onWeekDay: function(){ return { atHour: function(){ return { create: function(){ return {}; } }; } }; }, onMonthDay: function(){ return { atHour: function(){ return { create: function(){ return {}; } }; } }; } }; } }; } },
     A31IO: (function(){
       const list = function(n){ const db = V3DB.db;
         if (n === 'App Settings') return Object.keys(db.appSettings||{}).map(function(k){ return { key:k, value:String(db.appSettings[k]) }; });
@@ -433,7 +436,7 @@ demoApiCore = async function(action, p){
   Object.keys(p).forEach(function(k){ if (k.charAt(0) === '_') delete p[k]; }); // never trust client "_" fields (same as the server)
   delete p.actorName;
   if (me && action !== 'login') await v3DemoRun(function(srv){ try { srv.mealTick(false); } catch (e) {} }); // same lazy tick as the server (cutoff approve + late auto-approve)
-  const v3 = await v3DemoRun(function(srv){ const q = Object.assign({}, p, { requesterEmail: me || p.requesterEmail }); return srv.routeV3(action, q) || srv.routeRelease3(action, q) || srv.routeResort33(action, q); });
+  const v3 = await v3DemoRun(function(srv){ const q = Object.assign({}, p, { requesterEmail: me || p.requesterEmail }); return srv.routeV3(action, q) || srv.routeRelease3(action, q) || srv.routeResort33(action, q) || (srv.routeMealReports && srv.routeMealReports(action, q)); });
   if (v3 !== null && v3 !== undefined) return v3;
   const db = loadDemo();
   const meU = db.users.find(function(u){ return u.email === me; });
@@ -697,7 +700,8 @@ const V3_ROLE_TABS = {
   latemeal:'dept', deptadmin:'dept', approvals:'dept', deptstaff:'dept', deptupdatespost:'dept', leavecal:'dept', leavesummary:'dept', mealbehalf:'dept',
   adminhub:'admin', usersv3:'admin', users:'admin', reminders:'admin', suggestions:'admin', adminstatus:'admin', settings:'admin', admin:'admin', manage:'admin', migrate:'admin',
   adminoverview:'admin', admintools:'admin', aboutimage:'admin', // 3.2.0
-  kitchenlists:'kitchen', kitchenapprovals:'kitchen', boatemergency:'boat', people:'dept', peoplelinks:'dept', leavelist:'dept', system:'admin' // 3.5.0 hubs
+  kitchenlists:'kitchen', kitchenapprovals:'kitchen', boatemergency:'boat', people:'dept', peoplelinks:'dept', leavelist:'dept', system:'admin', // 3.5.0 hubs
+  mealreports:'admin' // 3.9.1
 };
 const V3_TAB_PARENT = { breakfast:'meals', lunch:'meals', dinner:'meals', myorders:'more', history:'more', leave:'more', profile:'more', notifications:'more', bookings:'more', deptupdates:'more', inbox:'more', announcements:'more', pushsettings:'more', myreports:'more' }; // 3.4.0: schedule is its own bottom tab
 renderNav = function(targetSel){
@@ -4447,6 +4451,7 @@ function v35Navigate(tab){
     mealstats: v3RenderMealStats, chefcomments: v3RenderChefComments, offmenu: v3RenderOffMenu, mealtimes: v3RenderMealTimes, mealbehalf: function(){ return r36RenderBehalf(); }, latemeal: function(){ return r36RenderLate(); },
     boatadmin: v3RenderBoatAdmin, resortboat: r33RenderResortAdmin, boatemergency: function(){ return v35RenderApprovals('boat'); },
     deptadmin: v35RenderDeptPage, adminhub: v35RenderAdminPage, manage: v35RenderManage, system: v35RenderSystem,
+    mealreports: function(){ return typeof r383RenderMealReports === 'function' ? r383RenderMealReports() : v35RenderSystem(); },
     people: v3RenderUsers, peoplelinks: s34RenderDeptStaff, empcodes: r34RenderEmpCodes, rosterunmatched: r34RenderUnmatched,
     leavecal: v3RenderLeaveCalendar, leavelist: v3RenderLeaveSummary,
     suggestions: v35RenderSuggestions, adminstatus: v3RenderAdminStatus, migrate: v3RenderMigrate, aboutimage: a34RenderAboutImage,
@@ -4468,11 +4473,12 @@ function v35Navigate(tab){
 }
 /** every page key that has a renderer (used by the hash check on start) */
 const V35_PAGES = ['home','meals','boat','more','profile','schedule','history','leave','inbox','announcements','pushsettings','myreports','approvals','kitchenadmin','kitchenlists','kitchenapprovals','chefmenu','mealstats','chefcomments','offmenu','mealtimes','mealbehalf','latemeal',
-  'boatadmin','resortboat','boatemergency','deptadmin','adminhub','manage','system','people','peoplelinks','empcodes','rosterunmatched','leavecal','leavelist','suggestions','adminstatus','migrate','aboutimage','adminlog','reports','rostermonthly','rosterweekly','rosterarchive','leaveallow'];
+  'boatadmin','resortboat','boatemergency','deptadmin','adminhub','manage','system','mealreports','people','peoplelinks','empcodes','rosterunmatched','leavecal','leavelist','suggestions','adminstatus','migrate','aboutimage','adminlog','reports','rostermonthly','rosterweekly','rosterarchive','leaveallow'];
 Object.assign(V3_TITLES, { approvals:'Approvals', kitchenlists:'Kitchen Admin', kitchenapprovals:'Kitchen Admin', boatemergency:'Boat Admin', people:'People', peoplelinks:'People',
   inbox:'Inbox', announcements:'Inbox', leavelist:'Leave overview', leavecal:'Leave overview', system:'System', adminhub:'Admin', deptadmin:'Department', manage:'Manage',
   mealbehalf:'Order on behalf', special:'Order on behalf', latemeal:'Late meal request', history:'My history', adminlog:'Activity log', kitchenadmin:'Kitchen Admin', boatadmin:'Boat Admin', resortboat:'Boat Admin',
-  chefmenu:'Kitchen Admin', mealstats:'Kitchen Admin', chefcomments:'Kitchen Admin', offmenu:'Kitchen Admin', pushsettings:'Inbox', empcodes:'People', rosterunmatched:'People' });
+  chefmenu:'Kitchen Admin', mealstats:'Kitchen Admin', chefcomments:'Kitchen Admin', offmenu:'Kitchen Admin', pushsettings:'Inbox', empcodes:'People', rosterunmatched:'People',
+  mealreports:'Management Meal Reports' });
 (function(){
   const base = canPrivilegedTab;
   canPrivilegedTab = function(tab){
@@ -4481,7 +4487,7 @@ Object.assign(V3_TITLES, { approvals:'Approvals', kitchenlists:'Kitchen Admin', 
     if (t === 'mealbehalf') return v3CanDept() || v3CanChef() || v3IsSuper();
     if (t === 'latemeal') return v3CanDept() || v3IsAdmin() || v3IsSuper();
     if (t === 'people' || t === 'peoplelinks' || t === 'rosterunmatched' || t === 'leavecal' || t === 'leavelist') return v3CanDept();
-    if (t === 'empcodes' || t === 'system') return v3IsAdmin();
+    if (t === 'empcodes' || t === 'system' || t === 'mealreports') return v3IsAdmin();
     if (t === 'kitchenlists' || t === 'kitchenapprovals') return v3CanChef();
     if (t === 'boatemergency') return v3HasBoat();
     if (t === 'inbox' || t === 'announcements' || t === 'pushsettings' || t === 'myreports' || t === 'profile') return true;
@@ -4580,6 +4586,7 @@ function v35AdminGroups(sup){
     (sup ? v3Row(v3Nav('deptadmin'),'fa-people-group','Department','Any department: people, leave, announcements') : '');
   html += g('Role pages', rp);
   html += g('Reports & system', v3Row(v3Nav('adminstatus'),'fa-file-arrow-down','Reports & downloads','Meals, boats, leave, users (CSV)') +
+    v3Row(v3Nav('mealreports'),'fa-envelope-open-text','Management Meal Reports','Recipients · weekly / monthly · send now') +
     v3Row(a31LogNav(sup ? 'super' : 'admin'),'fa-clock-rotate-left','Activity log','Every area · filter by area') +
     v3Row(v3Nav('system'),'fa-gear','System', sup ? 'Alerts, archive, summaries, API · email, features, revert owner…' : 'Alert emails, archive, saved summaries, API health'));
   if (sup && a32Owner()) html += g('Superadmin', v3Row(v3Nav('reports'),'fa-bug','Reports inbox','Problems, change requests, ideas', state._a32RepNew||0));
@@ -4627,6 +4634,7 @@ async function v35RenderSystem(){
   const prov = s.mail_provider === 'brevo' ? 'brevo' : 'mailapp';
   let html = (sup ? v3Back('manage','Manage') : v3Back('adminhub','Admin')) +
     v3Card(v3Title('fa-envelope','Alert emails')+'<p class="text-[11px] text-slate-400">Who gets the app’s alert emails (one per line).</p><button type="button" id="at-alerts" class="w-full rounded-xl py-2.5 text-sm border border-slate-600 text-slate-200">Manage alert emails</button>', 'at-alerts-card')+
+    v3Card(v3Title('fa-envelope-open-text','Management Meal Reports')+'<p class="text-[11px] text-slate-400">Add or remove who receives the weekly and monthly management meal reports (maximum 10 emails). Send a test report from here.</p><button type="button" id="mmr-open" class="w-full rounded-xl py-2.5 text-sm border border-slate-600 text-slate-200">Manage report recipients</button>', 'mmr-sys-card')+
     '<section class="glass rounded-2xl p-4 space-y-2 min-w-0" id="archive-card">'+v3Title('fa-box-archive','Archive old records')+
       '<p class="text-[11px] text-slate-400">Moves rows older than 60 days from Dinner / Breakfast / Lunch Orders, Boat Bookings and Boat Runs into matching <strong>Archive_</strong> tabs (copy → check → delete). Check the counts first; the real move asks for your '+(sup ? 'superadmin' : 'admin')+' code.</p>'+
       '<div class="flex gap-2 flex-wrap"><button type="button" id="arch-dry" class="rounded-xl px-3 py-2 text-xs border border-slate-600 text-slate-200">Check counts (dry run)</button>'+
@@ -4655,6 +4663,7 @@ async function v35RenderSystem(){
   }
   $('#main-content').innerHTML = v3Page(html, 'system-root');
   $('#at-alerts').onclick = function(){ openAlertEmails(); };
+  const mmrOpen = $('#mmr-open'); if (mmrOpen) mmrOpen.onclick = function(){ navigate('mealreports'); };
   bindArchiveCard();
   v35BindSummaries('ks');
   const ping = async function(show){ const el = $('#sys-health'); let r = null; try { r = await api('getVersion', {}); } catch (e) {}
