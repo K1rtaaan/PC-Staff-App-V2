@@ -23,25 +23,32 @@ check('template split example is 06:30–10:30 and 17:00–21:00', splitEx && sp
 check('template split example has a day off', splitOff && splitOff[7] === 'yes' && splitOff[3] === '' && splitOff[5] === '', JSON.stringify(splitOff));
 const parsed = R('r34ParseTable')({ raw: tpl.aoa, txt: tpl.aoa }, per, { weekly: true, department: 'Kitchen', departments: ['Kitchen'] });
 check('template layout is rows', parsed.layout === 'rows', parsed.layout);
-check('unedited example rows are skipped', parsed.rows.length === 0 && parsed.examplesSkipped >= 2, JSON.stringify({ n: parsed.rows.length, ex: parsed.examplesSkipped, w: parsed.warnings }));
+check('unedited example rows block the upload', parsed.placeholderBlocked && parsed.rows.length === 0 && parsed.examplesSkipped >= 2 && /placeholder/i.test(parsed.error || ''), JSON.stringify({ n: parsed.rows.length, ex: parsed.examplesSkipped, w: parsed.warnings, err: parsed.error }));
 const renamed = [
   ['Name', 'Department', 'Date', 'Start', 'End', 'Shift 2 Start', 'Shift 2 End', 'Day off'],
   ['Example Staff (delete row)', 'Kitchen', '2026-10-12', '07:00', '15:00', '', '', ''],
   ['Sami Lal', 'Kitchen', '2026-10-13', '06:30', '10:30', '17:00', '21:00', '']
 ];
 const renamedP = R('r34ParseTable')({ raw: renamed, txt: renamed }, per, { weekly: true, department: 'Kitchen' });
-check('a renamed row is kept and the example beside it is not', renamedP.rows.length === 1 && renamedP.rows[0].rawName === 'Sami Lal' && renamedP.rows[0].start2 === '17:00' && renamedP.examplesSkipped === 1, JSON.stringify(renamedP.rows));
+check('an example row beside a real name still blocks the upload', renamedP.placeholderBlocked && renamedP.rows.length === 0 && /Example Staff/.test(renamedP.error || ''), JSON.stringify(renamedP));
+const renamedOnly = R('r34ParseTable')({ raw: [['Name', 'Department', 'Date', 'Start', 'End', 'Shift 2 Start', 'Shift 2 End', 'Day off'], ['Sami Lal', 'Kitchen', '2026-10-13', '06:30', '10:30', '17:00', '21:00', '']], txt: [['Name', 'Department', 'Date', 'Start', 'End', 'Shift 2 Start', 'Shift 2 End', 'Day off'], ['Sami Lal', 'Kitchen', '2026-10-13', '06:30', '10:30', '17:00', '21:00', '']] }, per, { weekly: true, department: 'Kitchen' });
+check('a renamed row is kept once the example row is deleted', renamedOnly.rows.length === 1 && renamedOnly.rows[0].rawName === 'Sami Lal' && renamedOnly.rows[0].start2 === '17:00' && !renamedOnly.placeholderBlocked, JSON.stringify(renamedOnly.rows));
 
 const old = [
   ['Name', 'Department', 'Date', 'Start', 'End', 'Day off', 'Code'],
   ['Sami Lal', 'Kitchen', '2026-10-12', '07:00', '15:00', '', ''],
-  ['Sami Lal', 'Kitchen', '2026-10-13', '', '', 'yes', ''],
-  ['Example Person', 'Kitchen', '2026-10-14', '09:00', '17:00', '', '']
+  ['Sami Lal', 'Kitchen', '2026-10-13', '', '', 'yes', '']
 ];
 const oldP = R('r34ParseTable')({ raw: old, txt: old }, per, { weekly: true, department: 'Kitchen' });
 check('old Start/End file still parses', oldP.layout === 'rows' && oldP.rows[0].start === '07:00' && oldP.rows[0].end === '15:00' && !oldP.rows[0].start2, JSON.stringify(oldP.rows[0]));
 check('old file day off still parses', oldP.rows[1].dayOff === 'yes' && !oldP.rows[1].start);
-check('old template name Example Person is skipped', oldP.rows.length === 2 && oldP.examplesSkipped === 1, JSON.stringify(oldP.rows.map(r => r.rawName)));
+const oldPh = [
+  ['Name', 'Department', 'Date', 'Start', 'End', 'Day off', 'Code'],
+  ['Sami Lal', 'Kitchen', '2026-10-12', '07:00', '15:00', '', ''],
+  ['Example Person', 'Kitchen', '2026-10-14', '09:00', '17:00', '', '']
+];
+const oldPhP = R('r34ParseTable')({ raw: oldPh, txt: oldPh }, per, { weekly: true, department: 'Kitchen' });
+check('old template name Example Person blocks the upload', oldPhP.placeholderBlocked && oldPhP.rows.length === 0 && /Example Person/.test(oldPhP.error || ''), JSON.stringify(oldPhP));
 
 const inline = [
   ['Name', 'Department', 'Date', 'Start', 'End'],

@@ -257,6 +257,7 @@ function v3UserOut(u) {
   pu.createdAt = u.createdAt || '';
   pu.position = String(u.position || ''); pu.payType = String(u.payType || ''); pu.dateStarted = String(u.dateStarted || '').replace(/^'/, ''); // 3.4.1 GL link fields
   pu.employeeCode = String(u.employeeCode || ''); // 3.4.0
+  pu.isTest = typeof isTestAccount === 'function' ? isTestAccount(u) : !!(u.isTest === true || String(u.isTest).toUpperCase() === 'TRUE');
   return pu;
 }
 function getDeptStaff(p) {

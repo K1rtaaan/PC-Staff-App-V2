@@ -1,6 +1,14 @@
 # PCR Staff App V2 Polish — Changelog
 
-Version **3.9.2** (branch; UI 3.9.2 + API 3.9.2). Revert any item later by asking for its ID (e.g. “revert C7”).
+Version **3.9.3** (branch; UI 3.9.3 + API 3.9.3). Revert any item later by asking for its ID (e.g. “revert C7”).
+
+## 3.9.3 — Meal archive, email checks, test accounts, roster guardrails (branch, not live)
+
+| ID | Change |
+|----|--------|
+| C222 | **90-day meal-order archive.** Admin › System › Maintenance / Data Archive copies Breakfast / Lunch / Dinner orders whose service date is strictly older than 90 Fiji days into `PCR Staff App — Meal Orders Archive YYYY`, checks the copy, then deletes the live rows under a lock. Rows from the last 90 days stay. Automatic quarterly run (1 Jan/Apr/Jul/Oct ~3:00 AM Fiji) is off until an admin turns it on. Management Meal Reports still read archived rows, and a custom range older than 90 days shows the archive note. The existing 60-day Archive_ tabs and the Kitchen Print Sheet layout are unchanged. |
+| C223 | **Email typo checks and test accounts.** Signup, admin user create, and Management Meal Report recipients reject missing endings, spaces, double dots, invalid characters, and common domain typos (`gmail.con`, `gmial.com`, `yahoo.con`, `paradisecoveresortfiji.con`, …) with a suggestion. Admins can mark a user as a Test account. Test orders stay out of live kitchen totals and meal reports; an admin can show them on the kitchen list. |
+| C224 | **Roster placeholder block and Friday HOD reminders.** A roster upload that still contains template names such as Example Person, Sample Staff, or Example Staff (delete row) is blocked until those rows are deleted. On Friday afternoon (~2:00 PM Fiji) HODs of departments without next week’s Monday roster get a Bula / Vinaka reminder. Admin › Leave allowances & roster codes can preview missing departments, send now, or turn the Friday reminder off. |
 
 ## 3.9.2 — Custom Management Meal Reports (branch, not live)
 

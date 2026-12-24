@@ -11,6 +11,8 @@ function r37Tick() {
   if (h === 19 && truthy(getSetting('nudge_7pm', 'false')) && r37Once_('r37nudge_' + d)) { try { out.nudge = r37MissingOrderNudge(); } catch (e) { out.nudgeError = String(e.message || e); } }
   if (typeof mmrTick === 'function') { try { out.mmr = mmrTick(); } catch (eM) { out.mmrError = String(eM && eM.message || eM); } } // 3.9.1 weekly + monthly management meal reports
   else if (h === 7 && now.getUTCDay() === 1 && String(getSetting('weekly_report_to', R37_WEEKLY_DEFAULT)).trim() && r37Once_('r37wk_' + d)) { try { out.weekly = r37SendWeeklyReport(); } catch (e) { out.weeklyError = String(e.message || e); } }
+  if (typeof mealArchiveTick === 'function') { try { out.mealArchive = mealArchiveTick(); } catch (eA) { out.mealArchiveError = String(eA && eA.message || eA); } } // 3.9.3 quarterly 90-day meal archive
+  if (typeof hodReminderTick === 'function') { try { out.hodRoster = hodReminderTick(); } catch (eH) { out.hodRosterError = String(eH && eH.message || eH); } } // 3.9.3 Friday 14:00 HOD roster reminders
   var p = PropertiesService.getScriptProperties(), old = fijiDateString(addFijiDays(now, -10));
   p.getKeys().forEach(function (k) { var m = k.match(/^r37(?:bk|nudge|wk)_(\d{4}-\d{2}-\d{2})$/); if (m && m[1] < old) p.deleteProperty(k); });
   return out;

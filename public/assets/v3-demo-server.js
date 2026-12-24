@@ -324,6 +324,7 @@ function v3UserOut(u) {
   pu.createdAt = u.createdAt || '';
   pu.position = String(u.position || ''); pu.payType = String(u.payType || ''); pu.dateStarted = String(u.dateStarted || '').replace(/^'/, ''); // 3.4.1 GL link fields
   pu.employeeCode = String(u.employeeCode || ''); // 3.4.0
+  pu.isTest = typeof isTestAccount === 'function' ? isTestAccount(u) : !!(u.isTest === true || String(u.isTest).toUpperCase() === 'TRUE');
   return pu;
 }
 function getDeptStaff(p) {
@@ -1797,6 +1798,11 @@ var A31_LOGGED = {
   adminNotifyUser: ['admin', [], 'A notification that was sent cannot be taken back.'],
   sendTestEmail: ['admin', [], 'An email that was sent cannot be taken back.'],
   archiveOldRows: ['admin', [], 'Archiving moves many rows to archive tabs — restore them from the archive tabs by hand.'],
+  runMealArchiveNow: ['admin', ['Breakfast Orders', 'Lunch Orders', 'Dinner Orders'], 'Archived meal orders can be restored from the yearly archive spreadsheet by hand.'],
+  setMealArchiveAuto: ['admin', ['App Settings'], ''],
+  setFridayHodReminder: ['admin', ['App Settings'], ''],
+  sendMissingRosterHODReminders: ['admin', [], 'A reminder email that was sent cannot be taken back.'],
+  setUserTestFlag: ['admin', ['Users'], ''],
   uploadRosterParsed: ['admin', [], 'Roster uploads are not reverted from here.'],
   backfillDinnerSummaries: ['admin', [], 'Saved summaries cannot be un-saved.'],
   runMealTick: ['kitchen', a31MealSheets, 'Automatic approvals already notified staff.'],
@@ -2609,6 +2615,732 @@ function getLateWindow(p) {
   return { success: true, data: w };
 }
 
+/* PCR Staff App 3.9.3 — email typo checks, test-account separation, roster placeholder
+ * blocking, and Friday HOD missing-roster reminders.
+ * Shared helpers are used by signup, profile, admin users, meal reports, kitchen lists,
+ * and roster upload. Test accounts never change the Kitchen Print Sheet layout. */
+
+var OPS393_EMAIL_RE = /^[a-z0-9](?:[a-z0-9._%+\-]*[a-z0-9])?@[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)+$/;
+var OPS393_DOMAIN_TYPOS = {
+  'gmail.con': 'gmail.com',
+  'gmial.com': 'gmail.com',
+  'gamil.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gnail.com': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'gmail.cm': 'gmail.com',
+  'yahoo.con': 'yahoo.com',
+  'yaho.com': 'yahoo.com',
+  'yahooo.com': 'yahoo.com',
+  'hotmail.con': 'hotmail.com',
+  'hotmial.com': 'hotmail.com',
+  'hotmal.com': 'hotmail.com',
+  'outlook.con': 'outlook.com',
+  'outlok.com': 'outlook.com',
+  'paradisecoveresortfiji.con': 'paradisecoveresortfiji.com',
+  'paradisecoveresort.con': 'paradisecoveresort.com',
+  'paradisecoveresortfiji.co': 'paradisecoveresortfiji.com'
+};
+var OPS393_PLACEHOLDERS = [
+  'example person', 'another person', 'sample staff', 'staff name', 'test person',
+  'example staff', 'example staff split', 'split shift example', 'third person',
+  'sample person', 'test staff', 'your name', 'full name', 'employee name'
+];
+var OPS393_HOD_REMINDER_ON = 'friday_hod_roster_reminder';
+var OPS393_HOD_REMINDER_LOG = 'friday_hod_roster_reminder_last';
+
+function ops393Lower(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
+function ops393Truthy(v) {
+  if (typeof truthy === 'function') return truthy(v);
+  var s = ops393Lower(v);
+  return s === 'true' || s === '1' || s === 'yes' || s === 'y' || v === true;
+}
+
+/**
+ * Strict email check used on signup, profile, admin user create/edit, and meal-report recipients.
+ * Returns { ok, email, error, suggestion }.
+ */
+function validateEmailAddress(raw) {
+  var original = String(raw == null ? '' : raw);
+  if (!original.trim()) return { ok: false, email: '', error: 'Enter an email address.' };
+  if (/\s/.test(original)) return { ok: false, email: original.trim(), error: 'Email addresses cannot contain spaces.' };
+  var email = original.trim().toLowerCase();
+  if (email.indexOf('..') >= 0) return { ok: false, email: email, error: 'Email addresses cannot contain two dots in a row.' };
+  if ((email.match(/@/g) || []).length !== 1) return { ok: false, email: email, error: 'Enter a valid email address with one @.' };
+  var parts = email.split('@');
+  var local = parts[0] || '', domain = parts[1] || '';
+  if (!local || !domain) return { ok: false, email: email, error: 'Enter a valid email address.' };
+  if (local.charAt(0) === '.' || local.charAt(local.length - 1) === '.') {
+    return { ok: false, email: email, error: 'The name before @ cannot start or end with a dot.' };
+  }
+  if (domain.indexOf('.') < 0) {
+    return { ok: false, email: email, error: 'This email is missing the ending, such as .com. Did you mean ' + email + '.com?' , suggestion: email + '.com' };
+  }
+  var labels = domain.split('.');
+  var tld = labels[labels.length - 1] || '';
+  if (!/^[a-z]{2,24}$/.test(tld)) {
+    return { ok: false, email: email, error: 'The email ending looks incomplete. Use a real ending such as .com or .fj.' };
+  }
+  if (/[^a-z0-9._%+\-]/.test(local) || /[^a-z0-9.\-]/.test(domain)) {
+    return { ok: false, email: email, error: 'This email contains a character that is not allowed.' };
+  }
+  if (OPS393_DOMAIN_TYPOS[domain]) {
+    var fixed = local + '@' + OPS393_DOMAIN_TYPOS[domain];
+    return { ok: false, email: email, error: 'That domain looks mistyped. Did you mean ' + fixed + '?', suggestion: fixed };
+  }
+  if (!OPS393_EMAIL_RE.test(email)) return { ok: false, email: email, error: 'Enter a valid email address.' };
+  return { ok: true, email: email, error: '', suggestion: '' };
+}
+function validateEmailAddressError(raw) {
+  var r = validateEmailAddress(raw);
+  return r.ok ? '' : r.error;
+}
+
+/** Known test patterns plus the optional Users.isTest flag. */
+function isTestAccount(userOrEmail, maybeUser) {
+  var user = maybeUser || (userOrEmail && typeof userOrEmail === 'object' ? userOrEmail : null);
+  var email = ops393Lower(user ? user.email : userOrEmail);
+  if (user && ops393Truthy(user.isTest)) return true;
+  if (!email && user) email = ops393Lower(user.userEmail);
+  if (!email) return false;
+  if (email.indexOf('pcrstaffapp') === 0) return true;
+  if (/\+t-/.test(email)) return true;
+  if (/^groupit\.paradisecoveresortfiji\+/.test(email)) return true;
+  if (email.indexOf('test@') === 0) return true;
+  var local = email.split('@')[0] || '';
+  if (/(^|[.+_-])test([.+_-]|$)/.test(local)) return true;
+  if (user) {
+    var name = (String(user.firstName || '') + ' ' + String(user.lastName || '') + ' ' + String(user.preferredName || '') + ' ' + String(user.userName || '')).replace(/\s+/g, ' ').trim();
+    if (/\btest\b/i.test(name)) return true;
+    if (/^(test test|hod test)$/i.test(name)) return true;
+  }
+  return false;
+}
+function testAccountEmailSet() {
+  var set = {};
+  try {
+    sheetToObjects('Users').forEach(function (u) {
+      var em = ops393Lower(u.email);
+      if (em && isTestAccount(u)) set[em] = 1;
+    });
+  } catch (e) {}
+  return set;
+}
+function orderIsTestAccount(o, testSet) {
+  var em = ops393Lower(o && (o.userEmail || o.email));
+  if (em && ((testSet && testSet[em]) || isTestAccount(em))) return true;
+  var name = String((o && (o.userName || o.displayName)) || '');
+  if (/\btest\b/i.test(name) || /^(test test|hod test)$/i.test(name.replace(/\s+/g, ' ').trim())) return true;
+  return false;
+}
+/** Kitchen lists hide test orders unless an admin asks to include them. */
+function kitchenWantsTestRows(p) {
+  p = p || {};
+  var want = p.includeTest === true || p.includeTest === 'true' || p.includeTest === 1 || p.includeTest === '1';
+  if (!want) return false;
+  try {
+    var u = getRequester(p);
+    return !!(u && isAdminPerm(u));
+  } catch (e) { return false; }
+}
+function filterKitchenOrders(orders, p) {
+  orders = orders || [];
+  var include = kitchenWantsTestRows(p);
+  var testSet = testAccountEmailSet();
+  var kept = [], hidden = 0;
+  orders.forEach(function (o) {
+    if (orderIsTestAccount(o, testSet)) {
+      hidden++;
+      if (include) kept.push(o);
+    } else kept.push(o);
+  });
+  return { orders: kept, hiddenTest: hidden, includeTest: include };
+}
+
+function rosterPlaceholderName(name) {
+  var n = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+  if (!n) return false;
+  if (/\(\s*delete\s+row\s*\)/i.test(n)) return true;
+  var key = n.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (OPS393_PLACEHOLDERS.indexOf(key) >= 0) return true;
+  if (/^(example|sample|placeholder)\b/.test(key)) return true;
+  return false;
+}
+function rosterPlaceholderError(names) {
+  var list = (names || []).filter(Boolean);
+  var shown = list.slice(0, 6).join(', ');
+  return 'This roster still has template placeholder names' + (shown ? ' (' + shown + (list.length > 6 ? ', …' : '') + ')' : '') +
+    '. Delete the example rows from the template, then upload again.';
+}
+function findRosterPlaceholders(rows) {
+  var found = [], seen = {};
+  (rows || []).forEach(function (r) {
+    var name = String((r && (r.rawName || r.name)) || '').replace(/\s+/g, ' ').trim();
+    if (!name || !rosterPlaceholderName(name) || seen[name.toLowerCase()]) return;
+    seen[name.toLowerCase()] = 1;
+    found.push(name);
+  });
+  return found;
+}
+function blockRosterPlaceholders(rows) {
+  var names = findRosterPlaceholders(rows);
+  if (!names.length) return null;
+  return { success: false, error: rosterPlaceholderError(names), placeholders: names, placeholderBlocked: true };
+}
+
+function hodReminderEnabled() {
+  try {
+    var v = ops393Lower(getSetting(OPS393_HOD_REMINDER_ON, 'true') || 'true');
+    return v !== 'false' && v !== '0' && v !== 'off' && v !== 'no';
+  } catch (e) { return true; }
+}
+function hodNextMonday(now) {
+  now = now || getFijiNow();
+  var today = fijiDateString(now);
+  var dow = now.getUTCDay(); // 0 Sun … 5 Fri
+  var add = dow === 5 ? 3 : ((8 - dow) % 7 || 7);
+  if (dow === 1) add = 7;
+  return fijiDateString(addFijiDays(now, add));
+}
+function hodDeptHasWeeklyRoster(dept, monday) {
+  monday = String(monday || '');
+  try {
+    if (typeof r34Uploads === 'function' && typeof r34ActiveIds === 'function') {
+      var uploads = r34Uploads(), active = r34ActiveIds(uploads);
+      var hit = uploads.some(function (u) {
+        return active[String(u.id)] && String(u.kind) === 'weekly' && String(u.periodKey).indexOf(monday) === 0 &&
+          (String(u.department).toUpperCase() === 'ALL' || (typeof r34DeptEq === 'function' ? r34DeptEq(u.department, dept) : ops393Lower(u.department) === ops393Lower(dept)));
+      });
+      if (hit) return true;
+    }
+  } catch (e) {}
+  try {
+    var rows = sheetToObjects('Roster Shifts');
+    return rows.some(function (s) {
+      var d = String(s.date || s.periodKey || '').replace(/^'/, '').slice(0, 10);
+      var inWeek = d >= monday && d <= fijiDateString(addFijiDays(new Date(monday + 'T12:00:00Z'), 6));
+      if (!inWeek && String(s.periodKey || '').indexOf(monday) !== 0) return false;
+      if (String(s.kind || 'weekly') === 'archive') return false;
+      return typeof r34DeptEq === 'function' ? r34DeptEq(s.department || s.rosterDept, dept) : ops393Lower(s.department) === ops393Lower(dept);
+    });
+  } catch (e2) { return false; }
+}
+function hodActiveDepartments() {
+  var depts = {}, users = [];
+  try { users = sheetToObjects('Users'); } catch (e) { users = []; }
+  users.forEach(function (u) {
+    if (!ops393Truthy(u.active) || isTestAccount(u)) return;
+    if (typeof isSuperPerm === 'function' && isSuperPerm(u)) return;
+    var d = String(u.department || '').trim();
+    if (!d) return;
+    depts[d] = 1;
+  });
+  return Object.keys(depts).sort();
+}
+function hodLeadsForDept(dept) {
+  var out = [];
+  try {
+    sheetToObjects('Users').forEach(function (u) {
+      if (!ops393Truthy(u.active) || isTestAccount(u)) return;
+      if (!(typeof r34DeptEq === 'function' ? r34DeptEq(u.department, dept) : ops393Lower(u.department) === ops393Lower(dept))) return;
+      var lead = false;
+      try { lead = typeof isDeptLead === 'function' ? isDeptLead(u) : false; } catch (e) {}
+      if (!lead) {
+        var perms = String(u.permissions || u.role || '').toLowerCase();
+        lead = /\bhod\b/.test(perms) || /\bassistant_hod\b/.test(perms) || ops393Truthy(u.assistantHod);
+      }
+      if (lead && String(u.email || '').indexOf('@') > 0) out.push(u);
+    });
+  } catch (e2) {}
+  return out;
+}
+function hodMissingRosterPlan(now) {
+  now = now || getFijiNow();
+  var monday = hodNextMonday(now);
+  var missing = [], uploaded = [];
+  hodActiveDepartments().forEach(function (dept) {
+    if (hodDeptHasWeeklyRoster(dept, monday)) uploaded.push(dept);
+    else missing.push({ department: dept, leads: hodLeadsForDept(dept).map(function (u) {
+      return { email: ops393Lower(u.email), name: ((u.firstName || '') + ' ' + (u.lastName || '')).trim() || u.email };
+    }) });
+  });
+  return { monday: monday, weekLabel: monday + ' – ' + fijiDateString(addFijiDays(new Date(monday + 'T12:00:00Z'), 6)), missing: missing, uploaded: uploaded };
+}
+function hodReminderEmail(dept, weekLabel, hodName) {
+  var greet = hodName ? ('Bula ' + hodName + ',') : 'Bula,';
+  var body = greet + '\n\n' +
+    'This is a friendly reminder that the ' + dept + ' roster for next week (' + weekLabel + ') is not uploaded yet.\n\n' +
+    'Please upload it in the PCR Staff App (Department Admin → Weekly roster) so the team can see their shifts.\n\n' +
+    'Vinaka,\nPCR Staff App';
+  var html = '<p>' + greet.replace(/</g, '') + '</p>' +
+    '<p>This is a friendly reminder that the <strong>' + String(dept).replace(/</g, '') + '</strong> roster for next week (' + String(weekLabel).replace(/</g, '') + ') is not uploaded yet.</p>' +
+    '<p>Please upload it in the PCR Staff App (Department Admin → Weekly roster) so the team can see their shifts.</p>' +
+    '<p>Vinaka,<br>PCR Staff App</p>';
+  return { subject: 'PCR Staff App — ' + dept + ' roster for next week', body: body, html: html };
+}
+function previewMissingRosterDepartments(p) {
+  var u = getRequester(p || {});
+  if (!u || !isAdminPerm(u)) return { success: false, error: 'Admin permission required' };
+  var plan = hodMissingRosterPlan();
+  return { success: true, data: {
+    enabled: hodReminderEnabled(),
+    monday: plan.monday,
+    weekLabel: plan.weekLabel,
+    missing: plan.missing,
+    uploaded: plan.uploaded,
+    lastRun: (function () { try { return String(getSetting(OPS393_HOD_REMINDER_LOG, '') || ''); } catch (e) { return ''; } })(),
+    fijiNow: formatFiji(getFijiNow())
+  } };
+}
+function setFridayHodReminder(p) {
+  var u = getRequester(p || {});
+  if (!u || !isAdminPerm(u)) return { success: false, error: 'Admin permission required' };
+  var on = !(p.enabled === false || p.enabled === 'false' || p.enabled === 0 || p.enabled === '0' || p.enabled === 'off');
+  setSetting(OPS393_HOD_REMINDER_ON, on ? 'true' : 'false', u.email);
+  return previewMissingRosterDepartments(p);
+}
+function sendMissingRosterHODReminders(p) {
+  p = p || {};
+  var manual = p.manual === true || p.manual === 'true' || p.force === true;
+  if (!manual) {
+    var actor = null;
+    try { actor = getRequester(p); } catch (e) {}
+    if (actor && !isAdminPerm(actor) && p.scheduled !== true) return { success: false, error: 'Admin permission required' };
+  } else {
+    var admin = getRequester(p);
+    if (!admin || !isAdminPerm(admin)) return { success: false, error: 'Admin permission required' };
+  }
+  if (!hodReminderEnabled() && p.scheduled === true) return { success: true, data: { skipped: true, reason: 'Friday HOD reminders are off' } };
+  var plan = hodMissingRosterPlan();
+  var sent = [], skipped = [];
+  plan.missing.forEach(function (row) {
+    if (!row.leads.length) { skipped.push({ department: row.department, reason: 'no HOD email' }); return; }
+    row.leads.forEach(function (lead) {
+      if (isTestAccount(lead.email, lead)) { skipped.push({ department: row.department, email: lead.email, reason: 'test account' }); return; }
+      var mail = hodReminderEmail(row.department, plan.weekLabel, lead.name);
+      var r = { sent: false };
+      try { r = sendAppMail(lead.email, mail.subject, mail.body, 'notice', mail.html); } catch (eM) { r = { sent: false, error: String(eM.message || eM) }; }
+      sent.push({ department: row.department, email: lead.email, sent: !!(r && r.sent), subject: mail.subject, body: mail.body });
+    });
+  });
+  try { setSetting(OPS393_HOD_REMINDER_LOG, formatFiji(getFijiNow()), 'system'); } catch (eS) {}
+  return { success: true, data: { monday: plan.monday, weekLabel: plan.weekLabel, missing: plan.missing.map(function (m) { return m.department; }), sent: sent, skipped: skipped, fijiNow: formatFiji(getFijiNow()) } };
+}
+function hodReminderTick() {
+  var now = getFijiNow();
+  if (now.getUTCDay() !== 5) return { idle: true, reason: 'not Friday' };
+  if (now.getUTCHours() < 14) return { idle: true, reason: 'before 14:00 Fiji' };
+  if (!hodReminderEnabled()) return { skipped: true, reason: 'off' };
+  var key = 'hodfri_' + fijiDateString(now);
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (props.getProperty(key)) return { skipped: true, reason: 'already sent today' };
+    props.setProperty(key, nowIso());
+  } catch (e) {}
+  return sendMissingRosterHODReminders({ scheduled: true });
+}
+
+function setUserTestFlag(p) {
+  var actor = getRequester(p || {});
+  if (!actor || !isAdminPerm(actor)) return { success: false, error: 'Admin permission required' };
+  var email = ops393Lower(p.targetEmail || p.email);
+  var u = findUserByEmail(email);
+  if (!u) return { success: false, error: 'User not found' };
+  try { ensureColumns(getSS().getSheetByName('Users'), ['isTest']); } catch (e) {}
+  var on = p.isTest === true || p.isTest === 'true' || p.isTest === 1 || p.isTest === '1';
+  updateRowById('Users', u.id, { isTest: on ? 'TRUE' : 'FALSE' });
+  var fresh = findUserByEmail(email);
+  var out = typeof v3UserOut === 'function' ? v3UserOut(fresh) : publicUser(fresh);
+  if (out) out.isTest = isTestAccount(fresh);
+  return { success: true, data: { user: out } };
+}
+
+function routeOps393(action, p) {
+  var map = {
+    previewMissingRosterDepartments: previewMissingRosterDepartments,
+    sendMissingRosterHODReminders: function (q) { return sendMissingRosterHODReminders(Object.assign({}, q, { manual: true })); },
+    setFridayHodReminder: setFridayHodReminder,
+    setUserTestFlag: setUserTestFlag,
+    validateEmailAddress: function (q) { return { success: true, data: validateEmailAddress(q.email || q.value) }; }
+  };
+  var fn = map[action];
+  if (!fn) return null;
+  try { return fn(p || {}); } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+}
+
+/* PCR Staff App 3.9.3 — 90-day completed meal-order archival.
+ * Moves Breakfast / Lunch / Dinner Orders whose serviceDate is strictly older than
+ * 90 Fiji days into a yearly archive spreadsheet. Copy → verify → delete, under a lock.
+ * Never archives a row from the last 90 days. Kitchen Print Sheet code is not used here. */
+
+var MA_DAYS = 90;
+var MA_SHEETS = ['Breakfast Orders', 'Lunch Orders', 'Dinner Orders'];
+var MA_PROP = 'MEAL_ARCHIVE_SHEET_IDS';
+var MA_AUTO_KEY = 'meal_archive_auto';
+var MA_LAST_KEY = 'meal_archive_last_run';
+var MA_LAST_LINK = 'meal_archive_last_link';
+var MA_HEADERS_AN = ['id', 'serviceDate', 'userEmail', 'userName', 'department', 'mealChoice', 'notes', 'status', 'late', 'createdAt', 'specialNote', 'orderType', 'orderedBy', 'archivedAt'];
+
+function maAdmin(p) {
+  var u = getRequester(p || {});
+  if (!u || !isAdminPerm(u)) return null;
+  return u;
+}
+function maDate(v) {
+  var m = String(v == null ? '' : v).replace(/^'/, '').match(/(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+}
+function maCutoffDate(now) {
+  now = now || getFijiNow();
+  return fijiDateString(addFijiDays(now, -MA_DAYS));
+}
+/** Strictly older than 90 Fiji days: serviceDate < today-90. A row dated exactly 90 days ago stays. */
+function maEligible(serviceDate, now) {
+  var d = maDate(serviceDate);
+  if (!d) return false;
+  return d < maCutoffDate(now);
+}
+function maAutoOn() {
+  try {
+    var v = String(getSetting(MA_AUTO_KEY, 'false') || 'false').toLowerCase();
+    return v === 'true' || v === '1' || v === 'on' || v === 'yes';
+  } catch (e) { return false; }
+}
+function maSheetIds() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(MA_PROP) || '';
+    if (!raw) return {};
+    var j = JSON.parse(raw);
+    return j && typeof j === 'object' ? j : {};
+  } catch (e) { return {}; }
+}
+function maSaveSheetIds(map) {
+  PropertiesService.getScriptProperties().setProperty(MA_PROP, JSON.stringify(map || {}));
+}
+function maYearOf(serviceDate) {
+  var d = maDate(serviceDate);
+  return d ? d.slice(0, 4) : String(getFijiNow().getUTCFullYear());
+}
+function maArchiveName(year) { return 'PCR Staff App — Meal Orders Archive ' + year; }
+
+function maCanCreateSpreadsheet() {
+  try { return typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.create === 'function'; } catch (e) { return false; }
+}
+function maOpenById(id) {
+  try { return SpreadsheetApp.openById(id); } catch (e) { return null; }
+}
+/** Open or create the yearly archive spreadsheet. Reuses MEAL_ARCHIVE_SHEET_IDS when set. */
+function maGetArchiveSpreadsheet(year) {
+  year = String(year);
+  var ids = maSheetIds();
+  if (ids[year]) {
+    var existing = maOpenById(ids[year]);
+    if (existing) return { ss: existing, id: ids[year], created: false, fallback: false };
+  }
+  if (maCanCreateSpreadsheet()) {
+    var created = SpreadsheetApp.create(maArchiveName(year));
+    ids[year] = created.getId();
+    maSaveSheetIds(ids);
+    maEnsureArchiveTabs(created);
+    return { ss: created, id: ids[year], created: true, fallback: false };
+  }
+  return { ss: getSS(), id: getSS().getId(), created: false, fallback: true, year: year };
+}
+function maTabName(sheetName, fallback, year) {
+  return fallback ? ('Meal Archive ' + year + ' ' + sheetName) : sheetName;
+}
+function maEnsureArchiveTabs(ss, fallback, year) {
+  MA_SHEETS.forEach(function (name) {
+    var tab = maTabName(name, fallback, year);
+    var sh = ss.getSheetByName(tab);
+    if (!sh) sh = ss.insertSheet(tab);
+    var lastCol = Math.max(sh.getLastColumn(), 1);
+    var headers = sh.getLastRow() >= 1 ? sh.getRange(1, 1, 1, lastCol).getValues()[0].map(String) : [];
+    if (!headers[0]) {
+      sh.getRange(1, 1, 1, MA_HEADERS_AN.length).setValues([MA_HEADERS_AN]);
+    } else {
+      MA_HEADERS_AN.forEach(function (h) {
+        if (headers.indexOf(h) < 0) {
+          sh.getRange(1, headers.length + 1).setValue(h);
+          headers.push(h);
+        }
+      });
+    }
+  });
+}
+function maLiveHeaders(sheetName) {
+  try {
+    var sh = getSS().getSheetByName(sheetName);
+    if (!sh) return MA_HEADERS_AN.slice(0, 14);
+    var n = Math.max(sh.getLastColumn(), 1);
+    return sh.getRange(1, 1, 1, n).getValues()[0].map(String).filter(Boolean);
+  } catch (e) {
+    return ['id', 'serviceDate', 'userEmail', 'userName', 'department', 'mealChoice', 'notes', 'status', 'late', 'createdAt', 'specialNote'];
+  }
+}
+function maRowValues(headers, obj) {
+  return headers.map(function (h) { return obj[h] == null ? '' : obj[h]; });
+}
+
+function maCountEligible(now) {
+  now = now || getFijiNow();
+  var cutoff = maCutoffDate(now), counts = {}, total = 0;
+  MA_SHEETS.forEach(function (name) {
+    var n = 0;
+    try {
+      sheetToObjects(name).forEach(function (o) { if (maEligible(o.serviceDate, now)) n++; });
+    } catch (e) {}
+    counts[name] = n;
+    total += n;
+  });
+  return { cutoffDate: cutoff, days: MA_DAYS, counts: counts, total: total };
+}
+
+function maStatusPayload() {
+  var elig = maCountEligible();
+  var ids = maSheetIds();
+  var years = Object.keys(ids).sort();
+  var links = years.map(function (y) {
+    return { year: y, id: ids[y], url: 'https://docs.google.com/spreadsheets/d/' + ids[y] + '/edit', name: maArchiveName(y) };
+  });
+  var last = '', lastLink = '';
+  try { last = String(getSetting(MA_LAST_KEY, '') || ''); } catch (e) {}
+  try { lastLink = String(getSetting(MA_LAST_LINK, '') || ''); } catch (e2) {}
+  return {
+    days: MA_DAYS,
+    cutoffDate: elig.cutoffDate,
+    eligible: elig.counts,
+    eligibleTotal: elig.total,
+    autoEnabled: maAutoOn(),
+    lastRun: last,
+    lastLink: lastLink,
+    archives: links,
+    sheetIds: ids,
+    fijiNow: formatFiji(getFijiNow())
+  };
+}
+
+function getMealArchiveStatus(p) {
+  if (!maAdmin(p)) return { success: false, error: 'Admin permission required' };
+  return { success: true, data: maStatusPayload() };
+}
+function setMealArchiveAuto(p) {
+  var u = maAdmin(p);
+  if (!u) return { success: false, error: 'Admin permission required' };
+  var on = p.enabled === true || p.enabled === 'true' || p.enabled === 1 || p.enabled === '1' || p.enabled === 'on';
+  setSetting(MA_AUTO_KEY, on ? 'true' : 'false', u.email);
+  if (on) {
+    try { installMealArchiveTrigger(); } catch (e) {}
+  }
+  return { success: true, data: maStatusPayload() };
+}
+
+/**
+ * Copy eligible rows to the yearly archive, verify the written count, then delete
+ * those rows from the live sheet (bottom-up). dryRun reports counts only.
+ */
+function runMealArchiveNow(p) {
+  p = p || {};
+  var scheduled = p.scheduled === true;
+  var u = scheduled ? { email: 'system' } : maAdmin(p);
+  if (!u) return { success: false, error: 'Admin permission required' };
+  var dry = p.dryRun === true || p.dryRun === 'true' || p.dryRun === 1 || p.dryRun === '1';
+  var now = getFijiNow();
+  var cutoff = maCutoffDate(now);
+  if (dry) {
+    var preview = maCountEligible(now);
+    return { success: true, data: Object.assign({ dryRun: true }, preview, maStatusPayload()) };
+  }
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { success: false, error: 'Another write is running — try again in a minute' };
+  var report = { cutoffDate: cutoff, moved: {}, verified: true, archives: [] };
+  try {
+    MA_SHEETS.forEach(function (sheetName) {
+      var live = [];
+      try { live = sheetToObjects(sheetName); } catch (e) { live = []; }
+      var pick = live.filter(function (o) { return maEligible(o.serviceDate, now); });
+      // Safety: never pick a row inside the last 90 days.
+      pick = pick.filter(function (o) { return maDate(o.serviceDate) && maDate(o.serviceDate) < cutoff; });
+      if (!pick.length) { report.moved[sheetName] = { moved: 0 }; return; }
+
+      var byYear = {};
+      pick.forEach(function (o) {
+        var y = maYearOf(o.serviceDate);
+        (byYear[y] = byYear[y] || []).push(o);
+      });
+
+      Object.keys(byYear).forEach(function (year) {
+        var group = byYear[year];
+        var opened = maGetArchiveSpreadsheet(year);
+        maEnsureArchiveTabs(opened.ss, opened.fallback, year);
+        var tab = maTabName(sheetName, opened.fallback, year);
+        var arch = opened.ss.getSheetByName(tab);
+        var liveHeaders = maLiveHeaders(sheetName);
+        var archHeaders = arch.getRange(1, 1, 1, Math.max(arch.getLastColumn(), 1)).getValues()[0].map(String);
+        liveHeaders.forEach(function (h) {
+          if (archHeaders.indexOf(h) < 0) {
+            arch.getRange(1, archHeaders.length + 1).setValue(h);
+            archHeaders.push(h);
+          }
+        });
+        if (archHeaders.indexOf('archivedAt') < 0) {
+          arch.getRange(1, archHeaders.length + 1).setValue('archivedAt');
+          archHeaders.push('archivedAt');
+        }
+        var stamp = typeof nowIso === 'function' ? nowIso() : formatFiji(now);
+        var values = group.map(function (o) {
+          return archHeaders.map(function (h) { return h === 'archivedAt' ? stamp : (o[h] == null ? '' : o[h]); });
+        });
+        var before = arch.getLastRow();
+        arch.getRange(before + 1, 1, values.length, archHeaders.length).setValues(values);
+        try { SpreadsheetApp.flush(); } catch (eF) {}
+        var after = arch.getLastRow();
+        var wrote = after - before;
+        if (wrote !== group.length) {
+          report.verified = false;
+          throw new Error('Archive copy verification failed for ' + sheetName + ' ' + year + ' (wrote ' + wrote + ', expected ' + group.length + '). Live rows were left untouched.');
+        }
+        var idc = archHeaders.indexOf('id');
+        if (idc >= 0) {
+          var back = arch.getRange(before + 1, idc + 1, group.length, 1).getValues().map(function (r) { return String(r[0]); });
+          for (var i = 0; i < group.length; i++) {
+            if (back[i] !== String(group[i].id)) {
+              report.verified = false;
+              throw new Error('Archive copy verification failed for ' + sheetName + ' (id mismatch). Live rows were left untouched.');
+            }
+          }
+        }
+        report.archives.push({ year: year, id: opened.id, url: opened.id ? ('https://docs.google.com/spreadsheets/d/' + opened.id + '/edit') : '', tab: tab, wrote: wrote });
+      });
+
+      // Delete from live only after every year-group for this sheet verified.
+      var src = getSS().getSheetByName(sheetName);
+      var ids = {};
+      pick.forEach(function (o) { ids[String(o.id)] = 1; });
+      var still = sheetToObjects(sheetName);
+      var rows = [];
+      still.forEach(function (o) {
+        if (ids[String(o.id)] && maDate(o.serviceDate) < cutoff) rows.push(o._row);
+      });
+      rows.sort(function (a, b) { return b - a; });
+      var j = 0;
+      while (j < rows.length) {
+        var end = rows[j], start = end;
+        while (j + 1 < rows.length && rows[j + 1] === start - 1) { j++; start = rows[j]; }
+        src.deleteRows(start, end - start + 1);
+        j++;
+      }
+      try { SpreadsheetApp.flush(); } catch (eF2) {}
+      try { scInvalidateSheet(sheetName); } catch (eI) {}
+      report.moved[sheetName] = { moved: pick.length, deleted: rows.length, verified: rows.length === pick.length };
+      if (rows.length !== pick.length) report.verified = false;
+    });
+  } catch (err) {
+    try { lock.releaseLock(); } catch (eL) {}
+    return { success: false, error: String((err && err.message) || err), data: report };
+  }
+  try { lock.releaseLock(); } catch (eL2) {}
+
+  var stamp = formatFiji(getFijiNow());
+  var link = (report.archives[0] && report.archives[0].url) || '';
+  try { setSetting(MA_LAST_KEY, stamp, u.email || 'system'); } catch (eS) {}
+  try { if (link) setSetting(MA_LAST_LINK, link, u.email || 'system'); } catch (eS2) {}
+  report.lastRun = stamp;
+  report.lastLink = link;
+  report.status = maStatusPayload();
+  return { success: true, data: report };
+}
+
+function maReadArchiveMealRows(sheetName) {
+  var out = [];
+  var ids = maSheetIds();
+  Object.keys(ids).forEach(function (year) {
+    var ss = maOpenById(ids[year]);
+    if (!ss) return;
+    var sh = ss.getSheetByName(sheetName);
+    if (!sh || sh.getLastRow() < 2) return;
+    var values = sh.getDataRange().getValues();
+    var headers = values[0].map(String);
+    for (var r = 1; r < values.length; r++) {
+      var o = {};
+      headers.forEach(function (h, c) { o[h] = values[r][c]; });
+      if (o.id || o.serviceDate) out.push(o);
+    }
+  });
+  // Fallback tabs on the live spreadsheet (demo / tests without SpreadsheetApp.create).
+  try {
+    MA_SHEETS.forEach(function () {});
+    var live = getSS();
+    live.getSheets().forEach(function (sh) {
+      var nm = String(sh.getName() || '');
+      if (nm.indexOf('Meal Archive ') !== 0 || nm.indexOf(sheetName) < 0) return;
+      if (sh.getLastRow() < 2) return;
+      var values = sh.getDataRange().getValues();
+      var headers = values[0].map(String);
+      for (var r = 1; r < values.length; r++) {
+        var o = {};
+        headers.forEach(function (h, c) { o[h] = values[r][c]; });
+        if (o.id || o.serviceDate) out.push(o);
+      }
+    });
+  } catch (e) {}
+  return out;
+}
+function maArchiveNoteForRange(fromDate) {
+  var cutoff = maCutoffDate();
+  if (!fromDate || fromDate >= cutoff) return '';
+  var ids = maSheetIds();
+  var years = Object.keys(ids);
+  if (!years.length) return 'This range is older than 90 days. Those orders are kept on the yearly meal-order archive after the next archive run.';
+  var first = ids[years.sort()[0]];
+  return 'This range includes dates older than 90 days. Archived orders are included from the yearly archive spreadsheet: https://docs.google.com/spreadsheets/d/' + first + '/edit';
+}
+
+function mealArchiveTick() {
+  var now = getFijiNow();
+  if (!maAutoOn()) return { skipped: true, reason: 'automatic archive is off' };
+  var month = now.getUTCMonth() + 1;
+  if (now.getUTCDate() !== 1 || [1, 4, 7, 10].indexOf(month) < 0) return { idle: true };
+  if (now.getUTCHours() !== 3) return { idle: true, reason: 'not 03:00 Fiji' };
+  var key = 'ma_q_' + fijiDateString(now);
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (props.getProperty(key)) return { skipped: true, reason: 'already ran today' };
+    props.setProperty(key, nowIso());
+  } catch (e) {}
+  return runMealArchiveNow({ scheduled: true });
+}
+function mealArchiveQuarterTick() {
+  return mealArchiveTick();
+}
+function installMealArchiveTrigger() {
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (t) {
+      if (t.getHandlerFunction() === 'mealArchiveQuarterTick') ScriptApp.deleteTrigger(t);
+    });
+    ScriptApp.newTrigger('mealArchiveQuarterTick').timeBased().onMonthDay(1).atHour(3).create();
+    return { success: true, data: { when: '1st of Jan/Apr/Jul/Oct 3:00 AM Fiji' } };
+  } catch (e) {
+    return { success: false, error: 'Could not install the archive trigger: ' + String(e && e.message || e) };
+  }
+}
+
+function routeMealArchive(action, p) {
+  var map = {
+    getMealArchiveStatus: getMealArchiveStatus,
+    runMealArchiveNow: runMealArchiveNow,
+    setMealArchiveAuto: setMealArchiveAuto,
+    installMealArchiveTrigger: function (q) {
+      if (!maAdmin(q)) return { success: false, error: 'Admin permission required' };
+      return installMealArchiveTrigger();
+    }
+  };
+  var fn = map[action];
+  if (!fn) return null;
+  try { return fn(p || {}); } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+}
+
 /* PCR Staff App 3.9.2 — Management Meal Reports (weekly W.E. Sunday + monthly + custom date range).
  * Recipients live in App Settings `report_recipients` (JSON array, max 10). Unset → the 3 default emails.
  * Weekly / monthly sends can be turned off. Admin / superadmin only for reads and writes.
@@ -2638,7 +3370,10 @@ function mmrDate(v) {
 function mmrEsc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-function mmrValidEmail(email) { return MMR_EMAIL_RE.test(mmrLower(email)); }
+function mmrValidEmail(email) {
+  if (typeof validateEmailAddress === 'function') return validateEmailAddress(email).ok;
+  return MMR_EMAIL_RE.test(mmrLower(email));
+}
 function mmrFlagOn(key) {
   var v = mmrLower(getSetting(key, 'true') || 'true');
   return v !== 'false' && v !== '0' && v !== 'off' && v !== 'no';
@@ -2690,7 +3425,10 @@ function mmrValidateNewList(list) {
   for (var i = 0; i < raw.length; i++) {
     var email = mmrLower(typeof raw[i] === 'string' ? raw[i] : (raw[i] && raw[i].email));
     if (!email) continue;
-    if (!mmrValidEmail(email)) return { ok: false, error: 'Enter a valid email address.' };
+    if (!mmrValidEmail(email)) {
+      var why = (typeof validateEmailAddress === 'function' && validateEmailAddress(email).error) || 'Enter a valid email address.';
+      return { ok: false, error: why };
+    }
     if (seen[email]) return { ok: false, error: 'That email is already on the list.' };
     seen[email] = 1;
     cleaned.push(email);
@@ -2700,6 +3438,7 @@ function mmrValidateNewList(list) {
 }
 
 function mmrIsTestEmail(email) {
+  if (typeof isTestAccount === 'function') return isTestAccount(email);
   email = mmrLower(email);
   if (!email) return false;
   if (email.indexOf('pcrstaffapp') === 0) return true;
@@ -2710,6 +3449,7 @@ function mmrIsTestEmail(email) {
   return false;
 }
 function mmrTestEmailSet() {
+  if (typeof testAccountEmailSet === 'function') return testAccountEmailSet();
   var set = {};
   try {
     sheetToObjects('Users').forEach(function (u) {
@@ -2721,6 +3461,7 @@ function mmrTestEmailSet() {
   return set;
 }
 function mmrSkipOrder(o, testSet) {
+  if (typeof orderIsTestAccount === 'function') return orderIsTestAccount(o, testSet);
   var em = mmrLower(o && o.userEmail);
   if (mmrIsTestEmail(em) || (testSet && testSet[em])) return true;
   return false;
@@ -2733,7 +3474,19 @@ function mmrCounted(meal, o) {
   return st && st !== 'cancelled' && st !== 'rejected' && st !== 'declined' && st !== 'late_pending' && st !== 'special_pending';
 }
 function mmrSafeRows(name) {
-  try { return sheetToObjects(name) || []; } catch (e) { return []; }
+  var live = [];
+  try { live = sheetToObjects(name) || []; } catch (e) { live = []; }
+  if ((name === 'Breakfast Orders' || name === 'Lunch Orders' || name === 'Dinner Orders') && typeof maReadArchiveMealRows === 'function') {
+    try {
+      var archived = maReadArchiveMealRows(name) || [];
+      if (archived.length) {
+        var seen = {};
+        live.forEach(function (o) { if (o && o.id) seen[String(o.id)] = 1; });
+        archived.forEach(function (o) { if (o && o.id && !seen[String(o.id)]) live.push(o); });
+      }
+    } catch (eA) {}
+  }
+  return live;
 }
 
 /** Previous completed Mon–Sun (PCR W.E. Sunday). On Sunday the week still in progress is not used. */
@@ -3108,6 +3861,7 @@ function mmrFormatText(rep) {
   L.push('');
   L.push('Here is the ' + mmrKindWord(w.kind) + ' management meal report for ' + mmrPeriodLabel(w) + '.');
   if (w.kind === 'custom') L.push('Filters: ' + mmrFilterNote(rep.filters) + '.');
+  if (rep.archiveNote) L.push(rep.archiveNote);
   L.push('');
   L.push('Meals ordered vs staff rostered');
   L.push('Breakfast: ' + rep.meals.breakfast);
@@ -3356,7 +4110,10 @@ function addManagementMealReportRecipient(p) {
   var u = mmrAdmin(p);
   if (!u) return { success: false, error: 'Admin only' };
   var email = mmrLower(p.email);
-  if (!mmrValidEmail(email)) return { success: false, error: 'Enter a valid email address.' };
+  if (!mmrValidEmail(email)) {
+    var evAdd = typeof validateEmailAddress === 'function' ? validateEmailAddress(p.email) : { error: 'Enter a valid email address.' };
+    return { success: false, error: evAdd.error || 'Enter a valid email address.', suggestion: evAdd.suggestion || '' };
+  }
   var cur = mmrGetRecipients();
   if (cur.indexOf(email) >= 0) return { success: false, error: 'That email is already on the list.' };
   if (cur.length >= MMR_MAX) return { success: false, error: 'You can add up to 10 email addresses only.' };
@@ -3384,8 +4141,11 @@ function previewManagementMealReport(p) {
   var req = mmrResolveRequest(p);
   if (!req.ok) return { success: false, error: req.error };
   var rep = mmrBuildReport(req.kind, null, req.opts);
+  var archiveNote = '';
+  try { if (typeof maArchiveNoteForRange === 'function') archiveNote = maArchiveNoteForRange(rep.window && rep.window.start); } catch (eN) {}
+  if (archiveNote) rep.archiveNote = archiveNote;
   return { success: true, data: { kind: req.kind, report: rep, text: mmrFormatText(rep), html: mmrFormatHtml(rep),
-    csv: mmrFormatCsv(rep), subject: mmrSubject(rep, true), dishes: mmrAvailableDishes(), departments: mmrAvailableDepartments() } };
+    csv: mmrFormatCsv(rep), subject: mmrSubject(rep, true), dishes: mmrAvailableDishes(), departments: mmrAvailableDepartments(), archiveNote: archiveNote } };
 }
 function sendManagementMealReportNow(p) {
   if (!mmrAdmin(p)) return { success: false, error: 'Admin only' };
@@ -3419,5 +4179,5 @@ function isBoatCaptainPerm(u) { if (!u) return false; return userPermissions(u).
 function isBoatManagerPerm(u) { if (!u) return false; var p = userPermissions(u); return p.indexOf('boat_manager') >= 0 || p.indexOf('boat') >= 0 || isAdminPerm(u); }
 r3NotifyMany = function (rows) { (rows || []).forEach(function (r) { appendRow('Notifications', r); }); };
 
-return { routeV3: routeV3, getV3Home: getV3Home, v3Role: v3Role, isAsstHod: isAsstHod, deptStatusOf: deptStatusOf, deptApproved: deptApproved, v3Notify: v3Notify, deptLeads: deptLeads, canActForDept: canActForDept, v3RoleCounts: v3RoleCounts, v3UserOut: v3UserOut, v3UserWarnings: v3UserWarnings, v3CutoffReminders: v3CutoffReminders, getLeaveCalendar: getLeaveCalendar, isChefPerm: isChefPerm, isBoatManagerPerm: isBoatManagerPerm, routeRelease3: routeRelease3, routeResort33: routeResort33, r33Counts: r33Counts, a31Handle: a31Handle, a31Pre: a31Pre, a31Post: a31Post, routeAdmin31: routeAdmin31, routeReports31: routeReports31, a31SuperBlock: a31SuperBlock, mealTick: mealTick, mealTimes: mealTimes, mealTimesOut: mealTimesOut, mealWindow: mealWindow, mealPhase: mealPhase, userRoles: userRoles, roleButtons: roleButtons, rolesPatch: rolesPatch, routeMealReports: routeMealReports };
+return { routeV3: routeV3, getV3Home: getV3Home, v3Role: v3Role, isAsstHod: isAsstHod, deptStatusOf: deptStatusOf, deptApproved: deptApproved, v3Notify: v3Notify, deptLeads: deptLeads, canActForDept: canActForDept, v3RoleCounts: v3RoleCounts, v3UserOut: v3UserOut, v3UserWarnings: v3UserWarnings, v3CutoffReminders: v3CutoffReminders, getLeaveCalendar: getLeaveCalendar, isChefPerm: isChefPerm, isBoatManagerPerm: isBoatManagerPerm, routeRelease3: routeRelease3, routeResort33: routeResort33, r33Counts: r33Counts, a31Handle: a31Handle, a31Pre: a31Pre, a31Post: a31Post, routeAdmin31: routeAdmin31, routeReports31: routeReports31, a31SuperBlock: a31SuperBlock, mealTick: mealTick, mealTimes: mealTimes, mealTimesOut: mealTimesOut, mealWindow: mealWindow, mealPhase: mealPhase, userRoles: userRoles, roleButtons: roleButtons, rolesPatch: rolesPatch, routeMealReports: routeMealReports, routeMealArchive: routeMealArchive, routeOps393: routeOps393 };
 };
